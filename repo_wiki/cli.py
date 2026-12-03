@@ -35,7 +35,17 @@ def index_command(config: Path | None = typer.Option(None, "--config")) -> None:
 
 
 @app.command("update")
-def update_command(config: Path | None = typer.Option(None, "--config")) -> None:
+def update_command(
+    config: Path | None = typer.Option(None, "--config"),
+    profile: str = typer.Option("default", "--profile"),
+    output: str | None = typer.Option(None, "--output"),
+    run_id: str | None = typer.Option(None, "--run-id"),
+) -> None:
+    if profile == "qoder-like":
+        generate_command(profile=profile, output=output, run_id=run_id, config=config, ci=False)
+        return
+    if profile != "default" or output or run_id:
+        raise typer.BadParameter("Use --profile qoder-like for isolated incremental output")
     _run_with_service("update", config)
 
 
@@ -242,6 +252,10 @@ def improve_status_command(
     llm_stats = stats.get("llm", {}) if isinstance(stats, dict) else {}
     cache_path = _resolve_status_cache_path(output, run_dir, llm_stats)
     cache_summary = _read_composer_cache_summary(cache_path, limit=limit)
+    if cache_summary.get("stats"):
+        for name in ("cache_hits", "cache_misses", "skipped_pages", "regenerated_pages"):
+            if name in llm_stats:
+                cache_summary["stats"][name] = llm_stats[name]
 
     content_root = (
         Path(manifest.get("content_root") or run_dir / "content")
@@ -272,6 +286,7 @@ def improve_status_command(
             "actual_cost_usd": llm_stats.get("actual_cost_usd"),
         },
         "composer_cache": cache_summary,
+        "cost_comparison": stats.get("incremental", {}).get("cost_comparison"),
         "reports": {
             "qoder_comparison_markdown": str(reports_dir / "qoder-comparison-report.md"),
             "qoder_comparison_json": str(reports_dir / "qoder-comparison-report.json"),
@@ -777,6 +792,11 @@ def compare_command(
             "toc_coverage": _metric_score(metrics_by_name.get("toc_presence")),
             "citation_coverage": _metric_score(metrics_by_name.get("citation_coverage")),
             "file_line_reference_coverage": file_line,
+            "link_form_coverage": _metric_score(metrics_by_name.get("link_form_coverage")),
+            "line_anchor_coverage": _metric_score(metrics_by_name.get("line_anchor_coverage")),
+            "section_source_coverage": _metric_score(
+                metrics_by_name.get("section_source_coverage")
+            ),
             "mermaid_coverage": _metric_score(metrics_by_name.get("mermaid_presence")),
             "prose_list_ratio": _metric_score(metrics_by_name.get("prose_list_ratio")),
             "api_aggregation_quality": _metric_score(metrics_by_name.get("api_aggregation")),
@@ -851,10 +871,23 @@ def compare_command(
 
 
 @app.command("cost-estimate")
-def cost_estimate_command(config: Path | None = typer.Option(None, "--config")) -> None:
+def cost_estimate_command(
+    config: Path | None = typer.Option(None, "--config"),
+    output: Path | None = typer.Option(None, "--output"),
+    run: str | None = typer.Option(None, "--run"),
+) -> None:
     cfg = load_config(config)
     service = RepoWikiService(cfg)
     result = service.cost_estimate()
+    eval_root = output or Path(cfg.project.root) / ".repo-agent-eval"
+    try:
+        manifest_path = select_run(eval_root, run) / "manifest.json"
+    except ValueError as exc:
+        if output or run:
+            raise typer.BadParameter(str(exc)) from exc
+    else:
+        data = _read_json_file(manifest_path, {})
+        result["cost_comparison"] = data.get("stats", {}).get("incremental", {}).get("cost_comparison")
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
@@ -1642,6 +1675,9 @@ def _render_compare_markdown(report: dict[str, Any]) -> str:
     toc = m.get("toc_coverage", {})
     citation = m.get("citation_coverage", {})
     fl = m.get("file_line_reference_coverage", {})
+    link_form = m.get("link_form_coverage", {})
+    line_anchor = m.get("line_anchor_coverage", {})
+    section_source = m.get("section_source_coverage", {})
     mermaid = m.get("mermaid_coverage", {})
     prose = m.get("prose_list_ratio", {})
     api = m.get("api_aggregation_quality", {})
@@ -1669,6 +1705,9 @@ def _render_compare_markdown(report: dict[str, Any]) -> str:
         f"| TOC 覆盖 | {toc.get('score')} | - | status={toc.get('status')} |",
         f"| citation 覆盖 | {citation.get('score')} | - | status={citation.get('status')} |",
         f"| file/line 引用覆盖 | {fl.get('coverage')} | - | pages={fl.get('pages_with_file_line_refs')}/{fl.get('total_pages')} |",
+        f"| file:// 链接覆盖（粒度） | {link_form.get('score')} | - | status={link_form.get('status')} threshold={link_form.get('threshold')} |",
+        f"| #L 行号锚点覆盖（粒度） | {line_anchor.get('score')} | - | status={line_anchor.get('status')} threshold={line_anchor.get('threshold')} |",
+        f"| 章节来源覆盖（粒度） | {section_source.get('score')} | - | status={section_source.get('status')} threshold={section_source.get('threshold')} |",
         f"| Mermaid 覆盖 | {mermaid.get('score')} | - | status={mermaid.get('status')} |",
         f"| prose/list ratio | {prose.get('score')} | - | status={prose.get('status')} |",
         f"| API 聚合质量 | {api.get('score')} | - | status={api.get('status')} |",

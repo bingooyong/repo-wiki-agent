@@ -6,7 +6,7 @@
 
 ## Overview
 
-This directory contains guidelines for backend development. Fill in each file with your project's specific conventions.
+These guides describe the Python CLI, its local SQLite stores, verification gates and published artifacts.
 
 ---
 
@@ -14,14 +14,15 @@ This directory contains guidelines for backend development. Fill in each file wi
 
 | Guide | Description | Status |
 |-------|-------------|--------|
-| [Directory Structure](./directory-structure.md) | Module organization and file layout | To fill |
-| [Database Guidelines](./database-guidelines.md) | ORM patterns, queries, migrations | To fill |
-| [Error Handling](./error-handling.md) | Error types, handling strategies | To fill |
-| [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | To fill |
-| [Logging Guidelines](./logging-guidelines.md) | Structured logging, log levels | To fill |
+| [Directory Structure](./directory-structure.md) | Module responsibilities and the page generation path | Active |
+| [Database Guidelines](./database-guidelines.md) | SQLite migrations, queries and FTS updates | Active |
+| [Error Handling](./error-handling.md) | CLI errors, verifier results and publish failures | Active |
+| [Quality Guidelines](./quality-guidelines.md) | Tests, static checks and acceptance evidence | Active |
+| [Logging Guidelines](./logging-guidelines.md) | Rich console output, CI diagnostics and redaction | Active |
 | [Baseline Registry](./baseline-registry.md) | Read-only external Qoder baselines: registry format, fingerprint algorithm, metrics, compare limits | Active |
 | [Docs Generation Purity](./docs-generation-purity.md) | Template/context contract, cache invalidation, curated-content protection, core-entity scoring, placeholder gate | Active |
 | [LLM Preflight & Fallback Gate](./llm-preflight-gate.md) | Preflight reason codes, client-init failure classification, mock/fallback readiness, per-page generation_mode | Active |
+| [Citation Granularity & Publish Gate](./citation-granularity.md) | Qoder-form links/section/diagram sources, scratch exclusion, granularity HARD gates, hallucination-risk publish refusal | Active |
 
 ---
 

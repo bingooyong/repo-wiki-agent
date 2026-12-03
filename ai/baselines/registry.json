@@ -14,34 +14,34 @@
       "branch": "main",
       "exported_at": "2026-11-22T06:14:22Z",
       "read_only": true,
-      "content_hash": "10908d78bbef67c721192112c9b7d93cf72c241788dfdda66877c355f51aa71e",
-      "file_count": 88,
+      "content_hash": "4b50141cbac5103100bf6b65c494e66254ca105eafeaaa3dedc194dbde88e788",
+      "file_count": 86,
       "stats": {
         "schema_version": 1,
         "locale": "zh-CN",
-        "commit": "99e14d049fc3b7e0ea2e3d08e29dfd2eb4700b5a",
+        "commit": "e7f9e98ca3b6265901495e8fe63632f1705be58f",
         "branch": "main",
-        "exported_at": "2026-11-22T06:14:22Z",
+        "exported_at": "2026-11-26T14:19:01Z",
         "module_count": 15,
         "module_yaml_count": 15,
-        "markdown_file_count": 72,
+        "markdown_file_count": 70,
         "card_type_counts": {
           "architecture_design": 15,
           "build_system": 1,
-          "coding_conventions": 15,
+          "coding_conventions": 14,
           "configuration_system": 1,
           "dependency_management": 1,
           "error_handling": 1,
           "logging_system": 1,
           "overview": 15,
-          "tech_stack": 15,
+          "tech_stack": 14,
           "unique_setup_and_commands": 7
         },
         "module_card_counts": {
           "architecture_design": 15,
-          "coding_conventions": 15,
+          "coding_conventions": 14,
           "overview": 15,
-          "tech_stack": 15,
+          "tech_stack": 14,
           "unique_setup_and_commands": 7
         },
         "repo_card_counts": {
@@ -54,13 +54,13 @@
         "relation_counts": {
           "depends_on": 0,
           "related_to": 6,
-          "version_of": 1
+          "version_of": 0
         },
         "relation_reason_coverage": 1.0,
         "evidence": {
-          "file_ref_count": 175,
-          "total_chars": 44563,
-          "refs_per_1k_chars": 3.927
+          "file_ref_count": 168,
+          "total_chars": 48647,
+          "refs_per_1k_chars": 3.4535
         },
         "missing_module_yaml": [],
         "missing_card_files": []
@@ -80,17 +80,17 @@
       "branch": "task/11-22-source-truth-purity",
       "exported_at": "2026-11-23T04:05:16Z",
       "read_only": true,
-      "content_hash": "a0d527868b3d05831dffb5610706570f00b32042678a8e1522b139acb1227a70",
-      "file_count": 217,
+      "content_hash": "7be0fe30a45c2e1349d8e824144e0ab7def4ee3e5675c2cf1bc9d9144e527dc6",
+      "file_count": 216,
       "stats": {
         "schema_version": 1,
         "locale": "zh-CN",
-        "commit": "5f4c0d198ebcfb539b69915b2f2c7e7ffa519ea6",
-        "branch": "task/11-22-source-truth-purity",
-        "exported_at": "2026-11-23T05:05:59Z",
+        "commit": "39da1d894b2f52d6760ccc305384a36c54aae3e1",
+        "branch": "task/11-23-llm-preflight-fallback-gate",
+        "exported_at": "2026-11-23T09:36:55Z",
         "module_count": 40,
         "module_yaml_count": 40,
-        "markdown_file_count": 176,
+        "markdown_file_count": 175,
         "card_type_counts": {
           "architecture_design": 40,
           "build_system": 1,
@@ -102,7 +102,7 @@
           "logging_system": 1,
           "overview": 40,
           "tech_stack": 38,
-          "unique_setup_and_commands": 14
+          "unique_setup_and_commands": 13
         },
         "module_card_counts": {
           "architecture_design": 40,
@@ -110,7 +110,7 @@
           "frontend_style": 1,
           "overview": 40,
           "tech_stack": 38,
-          "unique_setup_and_commands": 14
+          "unique_setup_and_commands": 13
         },
         "repo_card_counts": {
           "build_system": 1,
@@ -126,9 +126,9 @@
         },
         "relation_reason_coverage": 1.0,
         "evidence": {
-          "file_ref_count": 415,
-          "total_chars": 96909,
-          "refs_per_1k_chars": 4.2824
+          "file_ref_count": 406,
+          "total_chars": 99563,
+          "refs_per_1k_chars": 4.0778
         },
         "missing_module_yaml": [],
         "missing_card_files": []
@@ -148,7 +148,7 @@
       "branch": "main",
       "exported_at": "2026-11-22T06:48:57Z",
       "read_only": true,
-      "content_hash": "04889c476170bc011c5f65d58cebaedde54c68878e1090a20cf0744450c0ff20",
+      "content_hash": "7f7bb54afc6ae66cc82131b7c1abac92834a309905b080f254a0ec7e47520ed3",
       "file_count": 71,
       "stats": {
         "page_count": 70,
@@ -158,7 +158,7 @@
         "knowledge_relation_count": 57,
         "progress_status": "completed",
         "present_status": "COMPLETED",
-        "commit": "99e14d049fc3b7e0ea2e3d08e29dfd2eb4700b5a",
+        "commit": "e7f9e98ca3b6265901495e8fe63632f1705be58f",
         "top_level_entries": [
           "Silver Needle 集成.md",
           "交互式界面",
@@ -181,7 +181,7 @@
           "min": 9675,
           "median": 17287,
           "max": 30988,
-          "total": 1252399
+          "total": 1254786
         }
       },
       "compare_support": {
@@ -199,7 +199,7 @@
       "branch": "task/11-23-llm-preflight-fallback-gate",
       "exported_at": "2026-11-23T05:57:15Z",
       "read_only": true,
-      "content_hash": "af53be0c1eadab2417f171cbc76d0097d8e0c6174b51f8910acff4441d93a845",
+      "content_hash": "51ad87bb7dc11f49c07a34e4435aad9d55f0a865494a2522f98048c998f24f21",
       "file_count": 72,
       "stats": {
         "page_count": 71,
@@ -209,7 +209,7 @@
         "knowledge_relation_count": 53,
         "progress_status": "completed",
         "present_status": "COMPLETED",
-        "commit": "5f4c0d198ebcfb539b69915b2f2c7e7ffa519ea6",
+        "commit": "39da1d894b2f52d6760ccc305384a36c54aae3e1",
         "top_level_entries": [
           "CLI 命令参考.md",
           "Codex 插件与 Skills",
@@ -235,9 +235,9 @@
         "line_anchor_coverage": 1.0,
         "page_chars": {
           "min": 14354,
-          "median": 23311,
+          "median": 23403,
           "max": 52053,
-          "total": 1788121
+          "total": 1801729
         }
       },
       "compare_support": {

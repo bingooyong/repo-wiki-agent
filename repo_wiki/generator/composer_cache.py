@@ -35,6 +35,7 @@ from repo_wiki.generator.composer import (
 )
 from repo_wiki.planner.schema import WikiPagePlan
 
+COMPOSER_VERSION = "2"
 
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
@@ -210,6 +211,11 @@ def compute_composer_input_hash(
     model_name: str = "mock-gpt",
     temperature: float = 0.7,
     max_tokens: int = 4096,
+    *,
+    provider: str = "",
+    prompt: str | None = None,
+    dependency_hash: str = "",
+    composer_version: str = COMPOSER_VERSION,
 ) -> str:
     """Compute overall input hash for ComposerInput.
 
@@ -228,7 +234,9 @@ def compute_composer_input_hash(
     page_hash = compute_page_plan_hash(input_data.page_plan)
     evidence_hash = compute_evidence_hash(input_data.evidence_binding)
     skeleton_hash = compute_skeleton_hash(input_data.skeleton)
-    context_hash = compute_context_hash(input_data.context)
+    # A rendered prompt already contains the context actually visible to this page.
+    context_hash = (hashlib.sha256(prompt.encode()).hexdigest() if prompt is not None
+                    else compute_context_hash(input_data.context))
 
     # Combine all hashes
     combined = "|".join(
@@ -240,6 +248,10 @@ def compute_composer_input_hash(
             model_name,
             str(temperature),
             str(max_tokens),
+            provider,
+            dependency_hash,
+            composer_version,
+            input_data.context.repository_root,
         ]
     )
 

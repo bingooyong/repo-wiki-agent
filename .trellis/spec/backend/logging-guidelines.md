@@ -1,51 +1,11 @@
-# Logging Guidelines
+# Logging and diagnostics
 
-> How logging is done in this project.
+The CLI's human-readable messages use Rich through `repo_wiki/core/logging.py`. The shared console renders `info`, `warn` and `error` with the corresponding severity label. `task_progress` constructs a transient spinner for interactive operations.
 
----
+```python
+from repo_wiki.core.logging import info
+```
 
-## Overview
+For examples of progress reporting around generation, see `repo_wiki/orchestration/service.py`. For machine-consumed diagnostics, follow `config_command` in `repo_wiki/cli.py` and `repo_wiki/llm/diagnostics.py`. Return structured fields and a reason code. The `config --ci` consumer expects parseable JSON, including on configuration failures.
 
-<!--
-Document your project's logging conventions here.
-
-Questions to answer:
-- What logging library do you use?
-- What are the log levels and when to use each?
-- What should be logged?
-- What should NOT be logged (PII, secrets)?
--->
-
-(To be filled by the team)
-
----
-
-## Log Levels
-
-<!-- When to use each level: debug, info, warn, error -->
-
-(To be filled by the team)
-
----
-
-## Structured Logging
-
-<!-- Log format, required fields -->
-
-(To be filled by the team)
-
----
-
-## What to Log
-
-<!-- Important events to log -->
-
-(To be filled by the team)
-
----
-
-## What NOT to Log
-
-<!-- Sensitive data, PII, secrets -->
-
-(To be filled by the team)
+Log identifying information such as the page ID or run ID and the outcome. Provider diagnostics report whether credentials are configured. Omit key values, authorization headers and raw environment dumps. See `repo_wiki/core/security.py` for existing sensitive-content handling and `docs/operations/secret-sentinel-regression.md` for the corresponding check.

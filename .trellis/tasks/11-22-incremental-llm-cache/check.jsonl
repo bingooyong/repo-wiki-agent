@@ -1,1 +1,1 @@
-{"file": ".trellis/tasks/11-22-incremental-llm-cache/research/incremental-cache-design.md", "reason": "增量范围、零重复调用与人工编辑区验收"}
+{"file":"tests/test_incremental_llm_update.py","reason":"验收单模块变更、二次零调用、人工区块、marker 失败和知识卡缓存"}

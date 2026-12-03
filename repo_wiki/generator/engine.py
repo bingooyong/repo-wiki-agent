@@ -40,6 +40,7 @@ from .contracts import (
     validate_section_page_exists,
 )
 from .io import ensure_dir, read_yamlish, stable_hash, write_json, write_text
+from .manual_regions import write_generated_markdown
 from .templates import TemplateRenderer
 
 
@@ -2880,7 +2881,7 @@ class GenerationEngine:
                     )
                     target = self.root / contract.output_path
                     ensure_dir(target.parent)
-                    write_text(target, content)
+                    write_generated_markdown(target, content)
                     files.append(contract.output_path)
                     hits += 1 if cached else 0
                     misses += 0 if cached else 1
@@ -3037,7 +3038,7 @@ class GenerationEngine:
                 contract.name, contract.template_path, module_context, contract.required_keys
             )
             target = self.root / contract.output_path
-            write_text(target, content)
+            write_generated_markdown(target, content)
             files.append(contract.output_path)
             hits += 1 if cached else 0
             misses += 0 if cached else 1
@@ -3268,7 +3269,7 @@ class GenerationEngine:
                 rel_path, existing
             ):
                 return False
-        write_text(target, content)
+        write_generated_markdown(target, content)
         return True
 
     def _render_with_cache(

@@ -28,8 +28,8 @@
 
 ## Acceptance Criteria
 
-- [ ] 构造一个无证据/错证据的候选 run，strict verify 必须 NOT_READY 并给出明确 reason code。
-- [ ] 本仓与 ai-testing 各跑一次生成，引用路径/行号校验 100% 通过；抽样人工复核记录归档。
+- [ ] 构造一个无证据/错证据/scratch 来源/越界锚点的候选 run，strict verify 必须 NOT_READY 并给出明确 reason code。
+- [ ] 本仓跑一次真实 LLM 生成，引用路径/行号校验 100% 通过、`line_anchor_coverage ≥ 0.9`；抽样人工复核记录归档。**ai-testing 不做生成**（generate 会写目标仓运行时目录，违反只读约束），仅以 registry 基线做只读口径对比（2026-11-23 修正）。
 - [ ] `qoder-citations`、`qoder-citation-relevance` 之外，新增的证据范围检查纳入 HARD 门禁并写入文档。
 - [ ] 幻觉风险摘要进入 manifest `quality_summary`，发布器对高风险候选拒绝发布。
 - [ ] 本仓真实 LLM run 的 `line_anchor_coverage` ≥ 0.9（Qoder 同仓基线为每节带行号来源；ai-testing 长文基线 0.9857），且 `章节来源`/`图表来源` 块覆盖所有含图页面。

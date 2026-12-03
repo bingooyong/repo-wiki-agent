@@ -1,51 +1,15 @@
-# Error Handling
+# Error handling
 
-> How errors are handled in this project.
+Configuration and bootstrap errors use `RepoWikiError` and `ErrorCategory` in `repo_wiki/core/errors.py`. This exception carries a human-readable message, a category and a details dictionary. `to_dict()` emits the category's string value for CLI consumers.
 
----
+```python
+return {
+    "message": self.message,
+    "category": self.category.value,
+    "details": self.details,
+}
+```
 
-## Overview
+See `repo_wiki/core/config.py` for errors raised while loading configuration and `repo_wiki/core/runtime.py` for bootstrap checks. Command adapters translate a failure to the command's documented exit status.
 
-<!--
-Document your project's error handling conventions here.
-
-Questions to answer:
-- What error types do you define?
-- How are errors propagated?
-- How are errors logged?
-- How are errors returned to clients?
--->
-
-(To be filled by the team)
-
----
-
-## Error Types
-
-<!-- Custom error classes/types -->
-
-(To be filled by the team)
-
----
-
-## Error Handling Patterns
-
-<!-- Try-catch patterns, error propagation -->
-
-(To be filled by the team)
-
----
-
-## API Error Responses
-
-<!-- Standard error response format -->
-
-(To be filled by the team)
-
----
-
-## Common Mistakes
-
-<!-- Error handling mistakes your team has made -->
-
-(To be filled by the team)
+A failed quality check carries a reason code, gate type and details in `repo_wiki/verifier/qoder_strict_verifier.py`. Publishing has a separate exception, `ReleasePublishError`, in `repo_wiki/orchestration/release_publisher.py`. Preserve its reason code when reporting a rejected candidate. Exercise these paths with a negative fixture and assert both the code and the outcome visible through the public entry point.
