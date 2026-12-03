@@ -3,7 +3,7 @@
   "name": "knowledge-card-contract",
   "title": "Qoder 知识卡输出契约（模块卡+仓库卡+关系索引）",
   "description": "新增 knowledge/zh 知识卡导出：_index.yaml、_module.yaml、模块卡与仓库横切卡、depends_on/related_to 带 reason 的模块关系。",
-  "status": "planning",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,8 +11,8 @@
   "creator": "bingooyong",
   "assignee": "bingooyong",
   "createdAt": "2026-11-22",
-  "completedAt": null,
-  "branch": null,
+  "completedAt": "2026-12-04",
+  "branch": "bingooyong/knowledge-card",
   "base_branch": "main",
   "worktree_path": null,
   "commit": null,
@@ -20,7 +20,14 @@
   "subtasks": [],
   "children": [],
   "parent": "11-22-qoder-plus-roadmap",
-  "relatedFiles": [],
-  "notes": "",
+  "relatedFiles": [
+    "repo_wiki/knowledge_cards/exporter.py",
+    "repo_wiki/knowledge_cards/validator.py",
+    "repo_wiki/orchestration/service.py",
+    "repo_wiki/orchestration/release_publisher.py",
+    "repo_wiki/verifier/qoder_strict_verifier.py",
+    "tests/test_knowledge_cards.py"
+  ],
+  "notes": "知识卡导出、校验、strict 门禁、READY 发布关联和双基线比较已完成。模块覆盖差距见 comparison.json。",
   "meta": {}
 }

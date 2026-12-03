@@ -89,4 +89,6 @@ def test_qoder_like_manifest_references_materialized_content(tmp_path):
     _assert_nav_paths(manifest["navigation_tree"])
 
     manifest_files = {entry["path"] for entry in manifest["files"]}
+    assert manifest["metadata"]["knowledge_index"] in manifest_files
+    assert manifest["stats"]["knowledge_cards"]["validation"]["valid"]
     assert any(path.startswith("content/") and path.endswith(".md") for path in manifest_files)

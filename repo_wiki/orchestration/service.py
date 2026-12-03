@@ -536,6 +536,23 @@ class RepoWikiService:
             f"stage content completed files={len(written_content)} elapsed={stage.timings.get('content')}s"
         )
 
+        stage.start("knowledge")
+        from repo_wiki.knowledge_cards import export_knowledge_cards
+
+        knowledge_result = export_knowledge_cards(
+            self.root,
+            snapshot,
+            scanned_files,
+            output_dir,
+            commit=target_git_commit,
+        )
+        stage.stop("knowledge")
+        info(
+            "stage knowledge completed "
+            f"modules={knowledge_result['module_count']} cards={knowledge_result['card_count']} "
+            f"elapsed={stage.timings.get('knowledge')}s"
+        )
+
         info("stage manifest started")
         stage.start("manifest")
         repowiki_meta_dir = output_dir / "repowiki" / "zh" / "meta"
@@ -637,6 +654,7 @@ class RepoWikiService:
                 "isolated": True,
                 "quality_artifacts": quality_artifact_paths,
                 "conflict_artifacts": conflict_artifact_paths,
+                "knowledge_cards": knowledge_result,
             },
             metadata={
                 "generation_mode": "isolated-qoder-like-llm-composer",
@@ -653,6 +671,7 @@ class RepoWikiService:
                 "preflight_reason_code": preflight.reason_code,
                 "llm_success_ratio": composition["llm"].get("llm_success_ratio"),
                 "min_llm_success_ratio": self._resolve_min_llm_success_ratio(),
+                "knowledge_index": "repowiki/knowledge/zh/_index.yaml",
             },
             min_llm_success_ratio=self._resolve_min_llm_success_ratio(),
             quality_summary=quality_summary,
@@ -668,6 +687,7 @@ class RepoWikiService:
             content_root=str(content_dir),
             runtime_root=str(output_dir / "runtime"),
         )
+        manifest.version = "1.2"
         manifest_path = write_manifest(manifest, output_dir)
         stage.stop("manifest")
         info(
@@ -692,6 +712,7 @@ class RepoWikiService:
                 "llm": composition["llm"],
                 "failed_pages": composition["failed_pages"],
                 "isolated": True,
+                "knowledge_cards": knowledge_result,
             },
             "manifest_path": str(manifest_path),
             "timings": stage.timings,

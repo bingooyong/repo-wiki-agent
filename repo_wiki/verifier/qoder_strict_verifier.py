@@ -57,6 +57,7 @@ class QoderLikeSeverityThreshold(SeverityThreshold):
         "QODER_OWNER_COVERAGE_MISSING",
         "QODER_CONFLICT_ARTIFACT_MISSING",
         "QODER_CONFLICT_ARTIFACT_INVALID",
+        "QODER_KNOWLEDGE_CARD_SCHEMA",
         "SOURCE_DOC_MISMATCH",
         "STALE_DOC_REFERENCE",
         "UNSUPPORTED_DOC_CLAIM",
@@ -142,6 +143,7 @@ class QoderLikeVerifierService(VerifierService):
             self._check_manual_regions(self._find_content_dir()),
             self._check_qoder_manifest_readiness_contract(),
             self._check_qoder_quality_artifacts(),
+            self._check_qoder_knowledge_cards(),
             self._check_qoder_unresolved_fact_conflicts(),
             self._check_qoder_critical_false_facts(),
             self._check_qoder_citation_targets(),
@@ -1280,6 +1282,54 @@ class QoderLikeVerifierService(VerifierService):
             status="PASS",
             message="Manifest readiness contract satisfied",
             details={"readiness_state": readiness},
+            gate_type=GateType.HARD,
+        )
+
+    def _check_qoder_knowledge_cards(self) -> CheckResult:
+        """Validate the optional knowledge-card tree emitted by qoder-like runs."""
+        payload = self._load_manifest_payload(self.root)
+        if payload is None:
+            return self._skip_check("knowledge-cards", "manifest missing handled separately")
+        metadata = payload.get("metadata")
+        from repo_wiki.knowledge_cards import validate_knowledge_cards
+        from repo_wiki.knowledge_cards.exporter import INDEX_PATH
+
+        manifest_dir = next(
+            (p for p in (self.root, *self.root.parents[:5]) if (p / "manifest.json").is_file()),
+            self.root,
+        )
+        published = manifest_dir.name == "zh" and manifest_dir.parent.name == "repowiki"
+        expected = "../knowledge/zh/_index.yaml" if published else INDEX_PATH
+        knowledge_root = (manifest_dir / expected).parent
+        declared = metadata.get("knowledge_index") if isinstance(metadata, dict) else None
+        if declared is None and payload.get("version") != "1.2" and not knowledge_root.exists():
+            return self._skip_check("knowledge-cards", "knowledge-card export not present")
+        boundary = manifest_dir.parent if published else manifest_dir
+        if declared != expected or not knowledge_root.resolve().is_relative_to(boundary.resolve()):
+            result: dict[str, Any] = {
+                "valid": False,
+                "errors": ["invalid knowledge_index in manifest"],
+            }
+        else:
+            result = validate_knowledge_cards(knowledge_root)
+        if not result.get("valid", False):
+            return CheckResult(
+                name="qoder-knowledge-cards",
+                status="FAIL",
+                message="Knowledge-card export does not satisfy its schema",
+                details={"root": str(knowledge_root), "errors": result.get("errors", [])[:20]},
+                reason_code="QODER_KNOWLEDGE_CARD_SCHEMA",
+                gate_type=GateType.HARD,
+            )
+        return CheckResult(
+            name="qoder-knowledge-cards",
+            status="PASS",
+            message="Knowledge-card export satisfies its schema",
+            details={
+                "root": str(knowledge_root),
+                "module_count": result.get("module_count", 0),
+                "unknown_card_types": result.get("unknown_card_types", []),
+            },
             gate_type=GateType.HARD,
         )
 
