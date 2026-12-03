@@ -222,6 +222,7 @@ class VerifierService:
 
         # Existing MVP checks
         checks.append(self._check_required_files())
+        checks.append(self._check_manual_regions(self.root / "docs"))
         checks.append(self._check_module_doc_coverage())
         checks.append(self._check_api_module_cross_refs())
         checks.append(self._check_data_model_refs())
@@ -301,6 +302,23 @@ class VerifierService:
                 "acceptance_blocked": len(hard_failures) > 0,
             },
         }
+
+    def _check_manual_regions(self, content: Path | None) -> CheckResult:
+        from repo_wiki.generator.manual_regions import manual_regions
+
+        errors = []
+        if content is not None:
+            for path in sorted(content.rglob("*.md")):
+                try:
+                    manual_regions(path.read_text(encoding="utf-8"))
+                except ValueError as exc:
+                    errors.append(f"{path.relative_to(content)}: {exc}")
+        return CheckResult(
+            name="manual-region-markers", status="FAIL" if errors else "PASS",
+            message="Invalid manual markers" if errors else "Manual markers paired",
+            details={"errors": errors}, reason_code="MANUAL_MARKER_INVALID" if errors else None,
+            gate_type=GateType.HARD,
+        )
 
     def _check_required_files(self) -> CheckResult:
         required = [

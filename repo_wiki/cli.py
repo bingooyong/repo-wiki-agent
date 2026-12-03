@@ -35,7 +35,17 @@ def index_command(config: Path | None = typer.Option(None, "--config")) -> None:
 
 
 @app.command("update")
-def update_command(config: Path | None = typer.Option(None, "--config")) -> None:
+def update_command(
+    config: Path | None = typer.Option(None, "--config"),
+    profile: str = typer.Option("default", "--profile"),
+    output: str | None = typer.Option(None, "--output"),
+    run_id: str | None = typer.Option(None, "--run-id"),
+) -> None:
+    if profile == "qoder-like":
+        generate_command(profile=profile, output=output, run_id=run_id, config=config, ci=False)
+        return
+    if profile != "default" or output or run_id:
+        raise typer.BadParameter("Use --profile qoder-like for isolated incremental output")
     _run_with_service("update", config)
 
 
@@ -242,6 +252,10 @@ def improve_status_command(
     llm_stats = stats.get("llm", {}) if isinstance(stats, dict) else {}
     cache_path = _resolve_status_cache_path(output, run_dir, llm_stats)
     cache_summary = _read_composer_cache_summary(cache_path, limit=limit)
+    if cache_summary.get("stats"):
+        for name in ("cache_hits", "cache_misses", "skipped_pages", "regenerated_pages"):
+            if name in llm_stats:
+                cache_summary["stats"][name] = llm_stats[name]
 
     content_root = (
         Path(manifest.get("content_root") or run_dir / "content")
@@ -272,6 +286,7 @@ def improve_status_command(
             "actual_cost_usd": llm_stats.get("actual_cost_usd"),
         },
         "composer_cache": cache_summary,
+        "cost_comparison": stats.get("incremental", {}).get("cost_comparison"),
         "reports": {
             "qoder_comparison_markdown": str(reports_dir / "qoder-comparison-report.md"),
             "qoder_comparison_json": str(reports_dir / "qoder-comparison-report.json"),
@@ -856,10 +871,23 @@ def compare_command(
 
 
 @app.command("cost-estimate")
-def cost_estimate_command(config: Path | None = typer.Option(None, "--config")) -> None:
+def cost_estimate_command(
+    config: Path | None = typer.Option(None, "--config"),
+    output: Path | None = typer.Option(None, "--output"),
+    run: str | None = typer.Option(None, "--run"),
+) -> None:
     cfg = load_config(config)
     service = RepoWikiService(cfg)
     result = service.cost_estimate()
+    eval_root = output or Path(cfg.project.root) / ".repo-agent-eval"
+    try:
+        manifest_path = select_run(eval_root, run) / "manifest.json"
+    except ValueError as exc:
+        if output or run:
+            raise typer.BadParameter(str(exc)) from exc
+    else:
+        data = _read_json_file(manifest_path, {})
+        result["cost_comparison"] = data.get("stats", {}).get("incremental", {}).get("cost_comparison")
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

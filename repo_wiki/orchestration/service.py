@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.resources
 import json
 import math
@@ -411,7 +412,9 @@ class RepoWikiService:
 
         # Preflight before scan/plan/compose: a bad endpoint, credential or proxy env
         # must abort here, not after every page has been written as fallback.
-        llm_bundle, preflight = self._preflight_qoder_like_llm()
+        output_dir = eval_profile.get_run_dir(run_id)
+        warm_cache = self._resolve_composer_cache_path(output_dir).is_file()
+        llm_bundle, preflight = self._preflight_qoder_like_llm(probe=not warm_cache)
 
         target_head_before = get_git_commit_full(self.root)
         target_git_commit, target_revision_source = resolve_revision_with_fallback(self.root)
@@ -421,7 +424,9 @@ class RepoWikiService:
         info("stage scan started")
         stage.start("scan")
         scanner = RepositoryScanner(self.config)
-        snapshot = scanner.scan()
+        snapshot, scanned_files = scanner.scan_with_files()
+        source_hashes = {item.path.as_posix(): hashlib.sha256(item.text.encode()).hexdigest()
+                         for item in scanned_files}
         stage.stop("scan")
         info(
             "stage scan completed "
@@ -461,6 +466,7 @@ class RepoWikiService:
                 output_dir=output_dir,
                 llm_bundle=llm_bundle,
                 preflight=preflight,
+                source_hashes=source_hashes,
             )
         )
         stage.stop("compose")
@@ -490,9 +496,27 @@ class RepoWikiService:
             selected_paths = plan_md_paths
         else:
             selected_paths = overlap
+        from repo_wiki.orchestration.generation_invalidation import incremental_run_report
+        from repo_wiki.orchestration.latest_run_selector import discover_runs
+
+        prior = [
+            (rid, directory, data)
+            for rid, directory, data in discover_runs(Path(eval_profile.root))
+            if data.get("target_repo") == str(self.root) and data.get("profile") == eval_profile.name
+        ]
+        baseline = max(prior, key=lambda item: (item[1] == output_dir, item[0]), default=None)
+        previous_pages: dict[str, Path] = {}
+        previous = baseline[2] if baseline else {}
+        if baseline:
+            old_content = eval_profile.get_content_dir(baseline[1].name).resolve()
+            for item in previous.get("stats", {}).get("content_layout", {}).get("path_mappings", []):
+                path = (old_content / item["relative_path"]).resolve()
+                if path.is_relative_to(old_content):
+                    previous_pages[item["source_path"]] = path
         written_content, content_stats = writer.write_markdown_pages(
             composition["pages"],
             selected_source_paths=selected_paths,
+            previous_pages=previous_pages,
         )
         navigation_tree = build_navigation_tree(written_content, content_dir)
         from repo_wiki.evidence.ranking import _evidence_roots_for_non_service_page
@@ -518,6 +542,18 @@ class RepoWikiService:
         reports_dir = output_dir / "reports"
         repowiki_meta_dir.mkdir(parents=True, exist_ok=True)
         reports_dir.mkdir(parents=True, exist_ok=True)
+        incremental = incremental_run_report(self.root, previous, source_hashes, composition)
+        from repo_wiki.orchestration.generation_invalidation import finalize_knowledge_card_cache
+
+        card_cache = finalize_knowledge_card_cache(
+            output_dir, baseline[1] if baseline else None, source_hashes,
+            self._resolve_composer_cache_path(output_dir), self.root,
+        )
+        if card_cache is not None:
+            incremental["knowledge_cards"] = card_cache
+        from repo_wiki.generator.io import write_json
+
+        write_json(reports_dir / "incremental-update.json", incremental)
         navigation_json = repowiki_meta_dir / "navigation.json"
         navigation_json.write_text(
             json.dumps(
@@ -590,6 +626,8 @@ class RepoWikiService:
                 "content_files": written_content,
                 "content_file_count": len(written_content),
                 "content_layout": content_stats,
+                "source_hashes": source_hashes,
+                "incremental": incremental,
                 "evidence_spans": len(evidence_spans),
                 "failed_pages": composition["failed_pages"],
                 "quality_warnings": composition["quality_warnings"],
@@ -647,6 +685,7 @@ class RepoWikiService:
                 "run_id": run_id,
                 "written_files": written_content,
                 "content_root": str(content_dir),
+                "incremental": incremental,
                 "planned_pages": len(plan.pages),
                 "cache_hits": composition["cache_hits"],
                 "cache_misses": composition["cache_misses"],
@@ -1164,7 +1203,9 @@ class RepoWikiService:
             entry["evidence_roots"] = roots_by_relative.get(str(entry.get("path")), [])
         return page_registry
 
-    def _preflight_qoder_like_llm(self) -> tuple[tuple[Any, LLMProviderConfig, dict[str, Any]], Any]:
+    def _preflight_qoder_like_llm(
+        self, *, probe: bool = True, bundle: tuple[Any, LLMProviderConfig, dict[str, Any]] | None = None
+    ) -> tuple[tuple[Any, LLMProviderConfig, dict[str, Any]], Any]:
         """Resolve the LLM bundle and preflight it *before* any compose work.
 
         A protocol/credential/client-init failure aborts the run instead of burning
@@ -1178,10 +1219,10 @@ class RepoWikiService:
         """
         from repo_wiki.llm.preflight import run_preflight
 
-        bundle = self._resolve_qoder_like_llm()
+        bundle = bundle or self._resolve_qoder_like_llm()
         _provider, llm_config, llm_summary = bundle
         force_mock = llm_summary.get("mode") == "mock"
-        result = run_preflight(llm_config, force_mock=force_mock, probe=True)
+        result = run_preflight(llm_config, force_mock=force_mock, probe=probe)
         info(
             "llm preflight "
             f"status={result.status} reason_code={result.reason_code or 'none'} "
@@ -1217,6 +1258,7 @@ class RepoWikiService:
         output_dir: Path,
         llm_bundle: tuple[Any, LLMProviderConfig, dict[str, Any]] | None = None,
         preflight: Any | None = None,
+        source_hashes: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         from repo_wiki.generator.composer import (
             ComposerContext,
@@ -1276,6 +1318,11 @@ class RepoWikiService:
         max_real_provider_calls = self._resolve_llm_max_real_calls()
         page_limit = self._resolve_llm_page_limit()
         pages_to_compose = plan.pages[:page_limit] if page_limit else plan.pages
+        from repo_wiki.orchestration.generation_invalidation import (
+            dependency_fingerprint,
+            page_dependency_files,
+        )
+        dependencies = page_dependency_files(plan.pages, evidence_bindings, snapshot, source_hashes or {})
         quality_warnings: list[dict[str, str]] = []
         target_mermaid_pages = max(1, math.ceil(len(pages_to_compose) * 0.3))
         compose_concurrency = self._resolve_llm_concurrency()
@@ -1425,7 +1472,7 @@ class RepoWikiService:
                 cache,
                 page_id=page.page_id,
                 input_hash=job["input_hash"],
-                output_markdown=enriched,
+                output_markdown=output.markdown,
                 tokens_used=output.tokens_used,
                 model_name=llm_config.model,
                 doc_type=page.category.value,
@@ -1458,11 +1505,16 @@ class RepoWikiService:
         for page_idx, page in page_entries:
             binding = evidence_bindings.get(page.page_id)
             input_data = build_composer_input(page, binding, context)
+            input_data.rendered_prompt = composer.render_prompt(input_data)
             input_hash = compute_composer_input_hash(
                 input_data,
                 model_name=llm_config.model,
                 temperature=llm_config.temperature,
-                max_tokens=llm_config.max_tokens,
+                max_tokens=composer.request_max_tokens,
+                provider=json.dumps([llm_summary.get("mode"), llm_config.provider,
+                                     llm_summary.get("effective_provider"), llm_config.base_url]),
+                prompt=json.dumps([composer.system_prompt, input_data.rendered_prompt, llm_config.max_tokens]),
+                dependency_hash=dependency_fingerprint(dependencies[page.page_id], source_hashes or {}),
             )
             estimated_tokens += page.estimated_tokens or 1000
 
@@ -1483,7 +1535,7 @@ class RepoWikiService:
                 page_metadata_by_idx[page_idx] = {
                     "page_id": page.page_id,
                     "source_path": page.output_path,
-                    "generation_mode": "llm",
+                    "generation_mode": "mock" if llm_summary.get("mode") == "mock" else "llm",
                     "rejection_reason": None,
                     "quality_state": "PASS",
                     "evidence_count": int(getattr(binding, "bound_count", 0) or 0),
@@ -1512,7 +1564,6 @@ class RepoWikiService:
                 max_real_provider_calls is not None
                 and provider_attempt_count >= max_real_provider_calls
             ):
-                provider_disabled_after_failures = True
                 write_fallback(
                     page,
                     binding,
@@ -1651,6 +1702,7 @@ class RepoWikiService:
             "failed_pages": failed_pages,
             "quality_warnings": quality_warnings,
             "page_metadata": page_metadata,
+            "dependencies": dependencies,
             "cache_hits": cache_hits,
             "cache_misses": cache_misses,
             "skipped_pages": cache_stats.skipped_pages,

@@ -139,6 +139,7 @@ class QoderLikeVerifierService(VerifierService):
 
     def verify(self, ci: bool = True) -> dict[str, Any]:
         checks: list[CheckResult] = [
+            self._check_manual_regions(self._find_content_dir()),
             self._check_qoder_manifest_readiness_contract(),
             self._check_qoder_quality_artifacts(),
             self._check_qoder_unresolved_fact_conflicts(),

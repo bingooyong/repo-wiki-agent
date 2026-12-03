@@ -20,6 +20,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from repo_wiki.generator.manual_regions import write_generated_markdown
 from repo_wiki.orchestration.eval_layout import EvalOutputProfile
 
 # Chinese taxonomy hierarchy for Qoder-compatible output
@@ -760,6 +761,7 @@ class ContentLayoutWriter:
         self,
         pages: list[tuple[str, str]],
         selected_source_paths: set[str] | None = None,
+        previous_pages: dict[str, Path] | None = None,
     ) -> tuple[list[str], dict[str, Any]]:
         """Write already-composed Markdown pages into the content directory.
 
@@ -792,7 +794,7 @@ class ContentLayoutWriter:
 
             self._assert_safe_output_path(output_file)
             output_file.parent.mkdir(parents=True, exist_ok=True)
-            output_file.write_text(markdown, encoding="utf-8")
+            write_generated_markdown(output_file, markdown, (previous_pages or {}).get(source_path))
             written.append(str(relative_path))
             stats["path_mappings"].append(
                 {"source_path": source_path, "relative_path": str(relative_path)}

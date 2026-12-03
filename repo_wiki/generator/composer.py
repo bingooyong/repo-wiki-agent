@@ -78,6 +78,7 @@ class ComposerInput:
     skeleton: ArticleSkeleton
     contract: PagePromptContract
     context: ComposerContext
+    rendered_prompt: str | None = None
 
 
 @dataclass
@@ -318,30 +319,7 @@ class LLMPageComposer:
         page_id = input.page_plan.page_id
 
         try:
-            # Build prompt context
-            context = self._build_context(input)
-
-            if self._use_compact_prompt():
-                prompt = self._build_compact_prompt(input, context)
-            else:
-                # Render prompt fragment
-                fragment_name = input.page_plan.category.value.lower().replace(" ", "-")
-                try:
-                    prompt = render_prompt_fragment(fragment_name, context)
-                except ValueError:
-                    # Fallback to system fragment
-                    prompt = get_prompt_fragment("system") + "\n\n" + context.get("content", "")
-
-                # Add evidence context to prompt
-                if input.evidence_binding and input.evidence_binding.candidates:
-                    evidence_context = self._build_evidence_context(input.evidence_binding)
-                    prompt = prompt + "\n\n## Evidence Context\n" + evidence_context
-
-                # Add skeleton guidance
-                skeleton_md = input.skeleton.render_skeleton_markdown()
-                prompt = prompt + "\n\n## Article Structure\n" + skeleton_md
-
-            # Call LLM
+            prompt = input.rendered_prompt if input.rendered_prompt is not None else self.render_prompt(input)
             response = await self._call_llm(prompt, input.page_plan.title)
             response_content = self._normalize_markdown_response(
                 response.content, input.page_plan.title
@@ -425,6 +403,20 @@ class LLMPageComposer:
 
         identity = resolve_repository_identity(Path(root))
         return (identity.description or "").strip()
+
+    def render_prompt(self, input: ComposerInput) -> str:
+        """Render exactly the user message used for this page's request."""
+        context = self._build_context(input)
+        if self._use_compact_prompt():
+            return self._build_compact_prompt(input, context)
+        fragment = input.page_plan.category.value.lower().replace(" ", "-")
+        try:
+            prompt = render_prompt_fragment(fragment, context)
+        except ValueError:
+            prompt = get_prompt_fragment("system") + "\n\n" + context.get("content", "")
+        if input.evidence_binding and input.evidence_binding.candidates:
+            prompt += "\n\n## Evidence Context\n" + self._build_evidence_context(input.evidence_binding)
+        return prompt + "\n\n## Article Structure\n" + input.skeleton.render_skeleton_markdown()
 
     def _build_context(self, input: ComposerInput) -> dict[str, Any]:
         """Build prompt context from input."""
@@ -648,10 +640,7 @@ class LLMPageComposer:
         messages = [
             ChatMessage(
                 role="system",
-                content=(
-                    "你是资深软件架构文档作者。只基于用户提供的源码证据写中文 Markdown，"
-                    "保留 cite 引用，避免空泛描述。"
-                ),
+                content=self.system_prompt,
             ),
             ChatMessage(role="user", content=prompt),
         ]
@@ -703,6 +692,17 @@ class LLMPageComposer:
         if not stripped.startswith("#"):
             stripped = f"# {title}\n\n{stripped}"
         return normalize_citation_markup(stripped, self.workspace_root)
+
+    @property
+    def system_prompt(self) -> str:
+        return (
+            "你是资深软件架构文档作者。只基于用户提供的源码证据写中文 Markdown，"
+            "保留 cite 引用，避免空泛描述。"
+        )
+
+    @property
+    def request_max_tokens(self) -> int:
+        return self._resolve_request_max_tokens()
 
     @property
     def provider_name(self) -> str:

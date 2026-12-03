@@ -130,6 +130,11 @@ class RepositoryScanner:
         self.last_scan_stats = RepositoryStats(total_files=0, scanned_files=0, skipped_files=0)
 
     def scan(self) -> RepositorySnapshot:
+        snapshot, _ = self.scan_with_files()
+        return snapshot
+
+    def scan_with_files(self) -> tuple[RepositorySnapshot, list[ScannedFile]]:
+        """Return the snapshot and the sanitized inputs used to construct it."""
         scanned_files, stats = self._collect_files()
         commands = self._extract_commands(scanned_files)
         repository = self._build_repository_info(scanned_files, commands)
@@ -145,7 +150,7 @@ class RepositoryScanner:
         stats.endpoint_count = len(endpoints)
         stats.data_model_count = len(data_models)
 
-        return RepositorySnapshot(
+        snapshot = RepositorySnapshot(
             repository=repository,
             modules=sorted(modules.values(), key=lambda m: m.path),
             endpoints=sorted(endpoints, key=lambda e: (e.module, e.path, e.method)),
@@ -153,6 +158,7 @@ class RepositoryScanner:
             commands=commands,
             stats=stats,
         )
+        return snapshot, scanned_files
 
     def iter_scanned_files(self) -> Iterator[ScannedFile]:
         """Yield eligible files in deterministic scan order.
