@@ -359,6 +359,7 @@ def _create_run(
     include_candidate_dirs: bool = True,
     include_strict_pass: bool = True,
     extra_meta: dict[str, dict] | None = None,
+    card_source: Path | None = None,
 ) -> Path:
     run_dir = eval_root / run_dir_name
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -411,6 +412,15 @@ def _create_run(
         ],
         "evidence": [],
     }
+    if card_source:
+        from repo_wiki.core.config import RepoWikiConfig
+        from repo_wiki.knowledge_cards import export_knowledge_cards
+        from repo_wiki.scanner import RepositoryScanner
+
+        config = RepoWikiConfig.model_validate({"project": {"root": str(card_source)}})
+        snapshot, files = RepositoryScanner(config).scan_with_files()
+        export = export_knowledge_cards(card_source, snapshot, files, run_dir, commit=run_id)
+        manifest.update(version="1.2", metadata={"knowledge_index": export["index"]})
     (run_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     if include_candidate_dirs and include_strict_pass:
         _write_g005_production_artifacts(run_dir, run_id, candidate_content, candidate_meta)
@@ -523,6 +533,38 @@ def test_release_publish_invalid_meta_preserves_previous_release(tmp_path: Path)
         (eval_root / "repowiki" / "zh" / "manifest.json").read_text(encoding="utf-8")
     )
     assert published_after["source_run_id"] == "run-200"
+
+
+def test_knowledge_cards_follow_ready_release_and_rollback(tmp_path):
+    from repo_wiki.knowledge_cards import validate_knowledge_cards
+    from repo_wiki.verifier.qoder_strict_verifier import QoderLikeVerifierService
+
+    output = tmp_path / "eval"
+    repo = tmp_path / "sample"
+    repo.mkdir()
+    (repo / "main.py").write_text("def run(): pass\n")
+    _create_run(output, "one", run_id="one", card_source=repo)
+    publish_ready_run(output, "one")
+    stable = output / "repowiki/knowledge/zh"
+    assert validate_knowledge_cards(stable)["valid"]
+    verifier = QoderLikeVerifierService(output / "repowiki/zh")
+    assert verifier._check_qoder_knowledge_cards().status == "PASS"
+    first = (stable / "_index.yaml").read_bytes()
+    other_locale = output / "repowiki/knowledge/en"
+    other_locale.mkdir()
+    (other_locale / "existing").touch()
+    _create_run(output, "two", run_id="two", card_source=repo)
+    with pytest.raises(ReleasePublishError, match="after_existing_release"):
+        publish_ready_run(
+            output, "two", _failure_injection="after_existing_release_moved_to_backup"
+        )
+    assert first == (stable / "_index.yaml").read_bytes()
+    publish_ready_run(output, "two")
+    assert first != (stable / "_index.yaml").read_bytes()
+    _create_run(output, "legacy", run_id="legacy")
+    publish_ready_run(output, "legacy")
+    assert not stable.exists()
+    assert (other_locale / "existing").is_file()
 
 
 def test_release_publish_failure_after_backup_move_restores_previous_ready(

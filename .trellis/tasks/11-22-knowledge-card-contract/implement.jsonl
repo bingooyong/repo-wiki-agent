@@ -1,2 +1,10 @@
 {"file": ".trellis/tasks/11-22-knowledge-card-contract/research/knowledge-card-schema.md", "reason": "卡片生成规则、确定性 ID、关系 reason 与导出布局"}
 {"file": "/Users/bingooyong/Code/01Code/github.com/bingooyong/ai-testing/.qoder/repowiki/knowledge/zh/AI Test OS 多子模块编排仓库/_module.yaml", "reason": "kk_cards/kk_repo_cards 字段契约样例"}
+{"file":"repo_wiki/knowledge_cards/exporter.py","reason":"隔离 knowledge/zh 导出、条件卡证据判断、确定性 UUID、关系 reason 与变体关系"}
+{"file":"repo_wiki/knowledge_cards/validator.py","reason":"_index.yaml/_module.yaml/card 文件结构校验，允许未知横切卡类型并记录"}
+{"file":"repo_wiki/orchestration/service.py","reason":"qoder-like isolated generation 关联知识卡输出与 manifest"}
+{"file":"repo_wiki/orchestration/release_publisher.py","reason":"READY 发布与回滚时同步 knowledge/zh"}
+{"file":"repo_wiki/verifier/qoder_strict_verifier.py","reason":"strict 知识卡结构硬门禁"}
+{"file":"tests/test_knowledge_cards.py","reason":"知识卡导出、跳过证据、UUID、关系、strict 破坏场景回归测试"}
+{"file":".trellis/tasks/11-22-knowledge-card-contract/check_exports.py","reason":"本仓与 ai-testing 双基线导出、覆盖率与关系 reason 可追溯抽样"}
+{"file":".trellis/tasks/11-22-knowledge-card-contract/comparison.json","reason":"双基线比较报告落盘"}

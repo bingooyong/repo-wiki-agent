@@ -465,6 +465,21 @@ def publish_ready_run(
         raise ReleasePublishError("Run git_fresh=false; cannot publish")
 
     content_root, meta_root = _validate_candidate_paths(run_dir, payload)
+    from repo_wiki.knowledge_cards.exporter import INDEX_PATH, knowledge_output_root
+    from repo_wiki.knowledge_cards.validator import validate_knowledge_cards
+
+    knowledge_root = knowledge_output_root(run_dir)
+    metadata = payload.get("metadata") or {}
+    declared_index = metadata.get("knowledge_index") if isinstance(metadata, dict) else None
+    has_cards = (
+        declared_index is not None or knowledge_root.exists() or payload.get("version") == "1.2"
+    )
+    if has_cards:
+        if declared_index != INDEX_PATH or not _path_is_relative_to(knowledge_root, run_dir):
+            raise ReleasePublishError("Invalid knowledge_index for selected run")
+        checked = validate_knowledge_cards(knowledge_root)
+        if not checked["valid"]:
+            raise ReleasePublishError(f"Invalid candidate knowledge cards: {checked['errors'][:1]}")
     _validate_candidate_meta_sidecars(meta_root)
     _validate_strict_report_passed(run_dir, payload)
     _validate_g005_quality_gate_bundle(
@@ -502,6 +517,15 @@ def publish_ready_run(
         "manifest_path": str(release_manifest_path),
         "target_git_commit": payload.get("target_git_commit"),
     }
+    if has_cards:
+        release_payload["metadata"] = {**metadata, "knowledge_index": "../knowledge/zh/_index.yaml"}
+        stats = dict(release_payload.get("stats") or {})
+        if isinstance(stats.get("knowledge_cards"), dict):
+            stats["knowledge_cards"] = {
+                **stats["knowledge_cards"],
+                "index": "../knowledge/zh/_index.yaml",
+            }
+            release_payload["stats"] = stats
 
     if dry_run:
         return {
@@ -519,6 +543,11 @@ def publish_ready_run(
         staging_meta = staging_root / "meta"
         shutil.copytree(content_root, staging_content, symlinks=True)
         shutil.copytree(meta_root, staging_meta, symlinks=True)
+        if has_cards:
+            staged_cards = staging_root.parent / "knowledge" / "zh"
+            shutil.copytree(knowledge_root, staged_cards, symlinks=True)
+            if not validate_knowledge_cards(staged_cards)["valid"]:
+                raise ReleasePublishError("Invalid staged knowledge cards")
         _validate_candidate_tree_has_no_symlinks(staging_content, "staged content tree")
         _validate_candidate_tree_has_no_symlinks(staging_meta, "staged meta tree")
         (staging_root / "manifest.json").write_text(
@@ -532,26 +561,36 @@ def publish_ready_run(
             detail = "; ".join(release_errors[:5])
             raise ReleasePublishError(f"Internal release.json validation failed: {detail}")
 
-        backup_root = eval_root / "repowiki" / "zh.__backup__"
-        release_root.parent.mkdir(parents=True, exist_ok=True)
-        if backup_root.exists():
-            shutil.rmtree(backup_root)
-        has_backup = release_root.exists()
+        # Both Chinese surfaces are owned by the same READY release. Preserve
+        # other locales while replacing the shared parent as a single unit.
+        live = release_root.parent
+        staged = staging_root.parent
+        if live.is_symlink() or (live / "knowledge").is_symlink():
+            raise ReleasePublishError("Release directory contains a symbolic link")
+        if live.exists():
+
+            def ignore_chinese(path: str, names: list[str]) -> set[str]:
+                return {"zh"} if Path(path) in {live, live / "knowledge"} else set()
+
+            shutil.copytree(live, staged, symlinks=True, dirs_exist_ok=True, ignore=ignore_chinese)
+
+        backup_root = Path(temp_dir) / "previous"
+        has_backup = live.exists()
         installed_new_release = False
         try:
             if has_backup:
-                release_root.replace(backup_root)
+                live.replace(backup_root)
                 _maybe_inject_publish_failure(
                     "after_existing_release_moved_to_backup", _failure_injection
                 )
-            staging_root.replace(release_root)
+            staged.replace(live)
             installed_new_release = True
             _write_release_history(eval_root, release_note)
         except BaseException:
-            if installed_new_release and release_root.exists():
-                shutil.rmtree(release_root)
+            if installed_new_release and live.exists():
+                shutil.rmtree(live)
             if has_backup and backup_root.exists():
-                backup_root.replace(release_root)
+                backup_root.replace(live)
             raise
         if backup_root.exists():
             shutil.rmtree(backup_root)
