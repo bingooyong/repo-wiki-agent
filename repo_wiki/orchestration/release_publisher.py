@@ -18,7 +18,15 @@ from repo_wiki.orchestration.release_meta_schema import (
 
 
 class ReleasePublishError(RuntimeError):
-    """Raised when a candidate run cannot be published."""
+    """Raised when a candidate run cannot be published.
+
+    ``reason_code`` carries the classified gate code (e.g.
+    ``RELEASE_HALLUCINATION_RISK_HIGH``) when the refusal maps to one.
+    """
+
+    def __init__(self, message: str, *, reason_code: str | None = None) -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
 
 
 def _hash_tree(root: Path) -> str:
@@ -140,6 +148,43 @@ def _rerun_authoritative_strict_verification(run_dir: Path) -> dict[str, Any]:
             "Authoritative qoder-like strict verification is not clean; cannot publish"
         )
     return result
+
+
+def _verification_citation_hard_codes(*reports: Any) -> list[str]:
+    """Collect ``hard_gate_codes`` from strict-verify payloads (stored + rerun)."""
+    codes: list[str] = []
+    for report in reports:
+        if not isinstance(report, dict):
+            continue
+        raw = report.get("hard_gate_codes")
+        if isinstance(raw, (list, tuple)):
+            codes.extend(str(code) for code in raw if code)
+    return codes
+
+
+def _enforce_hallucination_risk_gate(
+    payload: dict[str, Any],
+    hard_citation_codes: list[str] | None = None,
+) -> str:
+    """Refuse high hallucination-risk candidates; return the effective risk level.
+
+    Shares the single deterministic rule with the manifest writer
+    (:mod:`repo_wiki.orchestration.hallucination_risk`). This gate only adds a
+    refusal: readiness, strict-verify and G005 gates keep their own authority.
+    """
+    from repo_wiki.orchestration.hallucination_risk import (
+        RELEASE_HALLUCINATION_RISK_HIGH,
+        release_risk_decision,
+    )
+
+    level, must_refuse = release_risk_decision(payload, hard_citation_codes)
+    if must_refuse:
+        raise ReleasePublishError(
+            f"{RELEASE_HALLUCINATION_RISK_HIGH}: candidate hallucination_risk={level}; "
+            "cannot publish",
+            reason_code=RELEASE_HALLUCINATION_RISK_HIGH,
+        )
+    return level
 
 
 def _read_json(path: Path) -> dict[str, Any]:
@@ -463,10 +508,14 @@ def publish_ready_run(
         raise ReleasePublishError("Run target_dirty=true; cannot publish")
     if not bool(payload.get("git_fresh", True)):
         raise ReleasePublishError("Run git_fresh=false; cannot publish")
+    # High hallucination risk refuses before any candidate tree work (PRD
+    # evidence-citation-gate). Absent quality_summary => unknown, handled below
+    # once the strict-verify evidence is loaded.
+    _enforce_hallucination_risk_gate(payload)
 
     content_root, meta_root = _validate_candidate_paths(run_dir, payload)
     _validate_candidate_meta_sidecars(meta_root)
-    _validate_strict_report_passed(run_dir, payload)
+    strict_report = _validate_strict_report_passed(run_dir, payload)
     _validate_g005_quality_gate_bundle(
         run_dir,
         payload,
@@ -474,7 +523,11 @@ def publish_ready_run(
         meta_root=meta_root,
         review_allowed_signers=review_allowed_signers,
     )
-    _rerun_authoritative_strict_verification(run_dir)
+    verification = _rerun_authoritative_strict_verification(run_dir)
+    _enforce_hallucination_risk_gate(
+        payload,
+        _verification_citation_hard_codes(_read_json(strict_report), verification),
+    )
     release_root = eval_root / "repowiki" / "zh"
     release_manifest_path = release_root / "manifest.json"
     release_meta_dir = release_root / "meta"

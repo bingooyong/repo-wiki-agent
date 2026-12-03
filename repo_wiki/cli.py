@@ -777,6 +777,11 @@ def compare_command(
             "toc_coverage": _metric_score(metrics_by_name.get("toc_presence")),
             "citation_coverage": _metric_score(metrics_by_name.get("citation_coverage")),
             "file_line_reference_coverage": file_line,
+            "link_form_coverage": _metric_score(metrics_by_name.get("link_form_coverage")),
+            "line_anchor_coverage": _metric_score(metrics_by_name.get("line_anchor_coverage")),
+            "section_source_coverage": _metric_score(
+                metrics_by_name.get("section_source_coverage")
+            ),
             "mermaid_coverage": _metric_score(metrics_by_name.get("mermaid_presence")),
             "prose_list_ratio": _metric_score(metrics_by_name.get("prose_list_ratio")),
             "api_aggregation_quality": _metric_score(metrics_by_name.get("api_aggregation")),
@@ -1642,6 +1647,9 @@ def _render_compare_markdown(report: dict[str, Any]) -> str:
     toc = m.get("toc_coverage", {})
     citation = m.get("citation_coverage", {})
     fl = m.get("file_line_reference_coverage", {})
+    link_form = m.get("link_form_coverage", {})
+    line_anchor = m.get("line_anchor_coverage", {})
+    section_source = m.get("section_source_coverage", {})
     mermaid = m.get("mermaid_coverage", {})
     prose = m.get("prose_list_ratio", {})
     api = m.get("api_aggregation_quality", {})
@@ -1669,6 +1677,9 @@ def _render_compare_markdown(report: dict[str, Any]) -> str:
         f"| TOC 覆盖 | {toc.get('score')} | - | status={toc.get('status')} |",
         f"| citation 覆盖 | {citation.get('score')} | - | status={citation.get('status')} |",
         f"| file/line 引用覆盖 | {fl.get('coverage')} | - | pages={fl.get('pages_with_file_line_refs')}/{fl.get('total_pages')} |",
+        f"| file:// 链接覆盖（粒度） | {link_form.get('score')} | - | status={link_form.get('status')} threshold={link_form.get('threshold')} |",
+        f"| #L 行号锚点覆盖（粒度） | {line_anchor.get('score')} | - | status={line_anchor.get('status')} threshold={line_anchor.get('threshold')} |",
+        f"| 章节来源覆盖（粒度） | {section_source.get('score')} | - | status={section_source.get('status')} threshold={section_source.get('threshold')} |",
         f"| Mermaid 覆盖 | {mermaid.get('score')} | - | status={mermaid.get('status')} |",
         f"| prose/list ratio | {prose.get('score')} | - | status={prose.get('status')} |",
         f"| API 聚合质量 | {api.get('score')} | - | status={api.get('status')} |",

@@ -50,6 +50,8 @@ class QoderLikeSeverityThreshold(SeverityThreshold):
         "QODER_UNRESOLVED_FACT_CONFLICT",
         "QODER_CRITICAL_FALSE_FACT",
         "QODER_CITATION_INVALID",
+        "QODER_CITATION_SCRATCH_SOURCE",
+        "QODER_CITATION_GRANULARITY_LOW",
         "QODER_CITATION_FACT_COVERAGE_LOW",
         "QODER_REQUIRED_INVENTORY_MISSING",
         "QODER_OWNER_COVERAGE_MISSING",
@@ -99,13 +101,41 @@ class QoderLikeVerifierService(VerifierService):
     MIN_MERMAID_COVERAGE = 0.3
     MERMAID_CODE_BLOCK_PATTERN = re.compile(r"```mermaid\s*(.*?)```", re.IGNORECASE | re.DOTALL)
 
-    def __init__(self, root: Path, retrieval_service=None, strict: bool = True) -> None:
+    def __init__(
+        self,
+        root: Path,
+        retrieval_service=None,
+        strict: bool = True,
+        granularity_config: Any | None = None,
+    ) -> None:
         super().__init__(
             root,
             retrieval_service,
             severity_thresholds=QoderLikeSeverityThreshold(warn_on_soft=not strict),
         )
         self.strict = strict
+        self._granularity_config = granularity_config
+
+    def _granularity_thresholds(self) -> Any:
+        """Resolve granularity thresholds from profile config (design D5).
+
+        Explicit constructor override wins; otherwise read the target repo's
+        ``repo-wiki.yaml`` / ``.repo-wiki.yaml`` ``qoder_like.citation_granularity``;
+        otherwise the shared ``CitationGranularityConfig`` defaults apply.
+        """
+        from repo_wiki.core.config import CitationGranularityConfig, load_config
+
+        if self._granularity_config is not None:
+            return self._granularity_config
+        source_root = self._source_root_for_citations()
+        for name in ("repo-wiki.yaml", ".repo-wiki.yaml"):
+            config_path = source_root / name
+            if config_path.is_file():
+                try:
+                    return load_config(config_path=config_path).qoder_like.citation_granularity
+                except Exception:
+                    break
+        return CitationGranularityConfig()
 
     def verify(self, ci: bool = True) -> dict[str, Any]:
         checks: list[CheckResult] = [
@@ -119,6 +149,8 @@ class QoderLikeVerifierService(VerifierService):
             self._check_qoder_content_presence(),
             self._check_qoder_citation_presence(),
             self._check_qoder_citation_relevance(),
+            self._check_qoder_citation_granularity(),
+            self._check_qoder_citation_scratch_sources(),
             self._check_qoder_toc_presence(),
             self._check_qoder_file_line_ref_coverage(),
             self._check_qoder_file_refs(),
@@ -462,6 +494,19 @@ class QoderLikeVerifierService(VerifierService):
         mismatches: list[dict[str, Any]] = []
         warnings: list[dict[str, Any]] = []
 
+        # D7: pages with declared evidence_roots (manifest page_registry) must keep
+        # their primary citation inside those roots; empty roots fall back to the
+        # scratch + existence checks only (no invented ownership).
+        roots_by_path: dict[str, list[str]] = {}
+        payload = self._load_manifest_payload(self.root)
+        if payload:
+            for entry in payload.get("page_registry", []) or []:
+                if not isinstance(entry, dict):
+                    continue
+                roots = entry.get("evidence_roots")
+                if isinstance(roots, list) and roots:
+                    roots_by_path[str(entry.get("path"))] = [str(r) for r in roots]
+
         # Known shared infrastructure paths that could appear in multiple services
         SHARED_INFRA_PATTERNS = [
             "shared/",
@@ -493,8 +538,27 @@ class QoderLikeVerifierService(VerifierService):
 
             page_name_lower = page.stem.lower()
 
-            # Extract all citations from this page
+            # Extract all citations from this page (plain cites + file:// link paths)
             citations = cite_pattern.findall(content)
+            citations.extend(re.findall(r"\]\(file://([^)#\s]+)", content))
+
+            roots = roots_by_path.get(page.relative_to(content_dir).as_posix())
+            if roots and citations:
+                from repo_wiki.evidence.ranking import _within_evidence_roots
+
+                primary = citations[0]
+                if primary.lower().startswith("source:"):
+                    primary = primary[len("source:") :]
+                if not _within_evidence_roots(primary, roots):
+                    mismatches.append(
+                        {
+                            "page": page.name,
+                            "citation": primary,
+                            "expected_roots": roots,
+                            "reason": "primary citation outside declared evidence_roots",
+                        }
+                    )
+
             if not citations:
                 continue
 
@@ -579,6 +643,107 @@ class QoderLikeVerifierService(VerifierService):
             name="qoder-citation-relevance",
             status="PASS",
             message="All citations appear relevant to their pages",
+            details={},
+            gate_type=GateType.HARD,
+        )
+
+    def _check_qoder_citation_granularity(self) -> CheckResult:
+        """HARD granularity gate (design D5): link form, #L anchors, section/diagram sources.
+
+        Presence-only checks cannot represent citation quality; this gate measures
+        page-level coverage via the shared ``citation_stats`` source of truth.
+        Thresholds live in ``qoder_like.citation_granularity`` profile config.
+        """
+        from repo_wiki.evidence.citation_metrics import citation_stats, granularity_coverages
+
+        content_dir = self._find_content_dir()
+        if not content_dir:
+            return self._skip_check("citation-granularity", "No content directory")
+        if not self._is_release_candidate_root():
+            return self._skip_check("citation-granularity", "content-only fixture mode")
+
+        source_root = self._source_root_for_citations()
+        per_page: list[dict[str, Any]] = []
+        for page in content_dir.rglob("*.md"):
+            try:
+                text = page.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            if len(text.strip()) < 100:
+                continue
+            per_page.append(citation_stats(text, source_root))
+        if not per_page:
+            return self._skip_check("citation-granularity", "No substantial markdown pages")
+
+        coverages = granularity_coverages(per_page)
+        thresholds = self._granularity_thresholds()
+        requirements = {
+            "link_form_coverage": thresholds.min_link_form_coverage,
+            "line_anchor_coverage": thresholds.min_line_anchor_coverage,
+            "section_source_coverage": thresholds.min_section_source_coverage,
+            "diagram_source_coverage": thresholds.min_diagram_source_coverage,
+        }
+        below = [
+            {"metric": name, "actual": round(coverages[name], 4), "threshold": minimum}
+            for name, minimum in requirements.items()
+            if coverages[name] < minimum
+        ]
+        details = {
+            "pages": len(per_page),
+            "coverages": {name: round(value, 4) for name, value in coverages.items()},
+            "thresholds": requirements,
+        }
+        if below:
+            return CheckResult(
+                name="qoder-citation-granularity",
+                status="FAIL",
+                message=f"{len(below)} citation granularity metrics below threshold",
+                details={**details, "below_threshold": below},
+                reason_code="QODER_CITATION_GRANULARITY_LOW",
+                gate_type=GateType.HARD,
+            )
+        return CheckResult(
+            name="qoder-citation-granularity",
+            status="PASS",
+            message="Citation granularity coverage meets thresholds",
+            details=details,
+            gate_type=GateType.HARD,
+        )
+
+    def _check_qoder_citation_scratch_sources(self) -> CheckResult:
+        """HARD: citations resolving into agent/process scratch dirs are never valid (D4)."""
+        from repo_wiki.evidence.citation_metrics import citation_stats
+
+        content_dir = self._find_content_dir()
+        if not content_dir:
+            return self._skip_check("citation-scratch-sources", "No content directory")
+        if not self._is_release_candidate_root():
+            return self._skip_check("citation-scratch-sources", "content-only fixture mode")
+
+        offenders: list[dict[str, Any]] = []
+        for page in content_dir.rglob("*.md"):
+            try:
+                text = page.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            stats = citation_stats(text)
+            for target in stats["scratch_targets"]:
+                offenders.append(
+                    {"page": page.relative_to(content_dir).as_posix(), "citation": target}
+                )
+        if offenders:
+            return CheckResult(
+                name="qoder-citation-scratch-sources",
+                status="FAIL",
+                message=f"{len(offenders)} citations point at scratch/process directories",
+                details={"offenders": offenders[:30], "offender_count": len(offenders)},
+                reason_code="QODER_CITATION_SCRATCH_SOURCE",
+                gate_type=GateType.HARD,
+            )
+        return CheckResult(
+            name="qoder-citation-scratch-sources",
+            status="PASS",
+            message="No citations point at scratch/process directories",
             details={},
             gate_type=GateType.HARD,
         )
@@ -1928,21 +2093,63 @@ class QoderLikeVerifierService(VerifierService):
 
     def _extract_citation_refs(self, text: str) -> list[str]:
         refs: list[str] = []
-        for raw in re.findall(r"<cite>\s*([^<]+?)\s*</cite>", text):
-            if is_placeholder_citation_ref(raw):
+        seen: set[str] = set()
+
+        def add(raw: str) -> None:
+            value = raw.strip()
+            if not value or value in seen or is_placeholder_citation_ref(value):
+                return
+            seen.add(value)
+            refs.append(value)
+
+        for body in re.findall(r"<cite>\s*([^<]+?)\s*</cite>", text, re.DOTALL):
+            # Page-level cite blocks carry a file:// link list; plain cites stay text.
+            links = re.findall(r"\[[^\]\n]*\]\(([^)\n]+)\)", body)
+            if links:
+                for target in links:
+                    add(target)
                 continue
-            refs.append(raw.strip())
+            add(body)
         for raw in re.findall(r"\[cite:\s*([^\]]+?)\]", text):
-            if is_placeholder_citation_ref(raw):
-                continue
-            refs.append(raw.strip())
+            add(raw)
+        # Section/diagram source links (file:// form) outside <cite> blocks.
+        for target in re.findall(r"\[[^\]\n]*\]\(([^)\n]+)\)", text):
+            if target.strip().lower().startswith("file://"):
+                add(target)
         return refs
 
     def _validate_citation_ref(self, citation: str) -> str | None:
+        from repo_wiki.evidence.citation_metrics import _parse_file_uri
         from repo_wiki.verifier.citation_fact_coverage import (
             is_external_url,
             is_source_looking_url,
         )
+
+        stripped = citation.strip()
+        if stripped.lower().startswith("file://"):
+            parsed = _parse_file_uri(stripped)
+            if parsed is None:
+                return "malformed file:// citation URI"
+            path_text, start, end = parsed
+            if not self._is_safe_repo_relative_path(path_text):
+                return "unsafe path"
+            source_path = self._source_root_for_citations() / path_text
+            if not source_path.exists() or not source_path.is_file():
+                return "file does not exist"
+            if start is None:
+                # File-level page cite links carry no line anchor by design.
+                return None
+            if start < 1 or end is None or end < start:
+                return "invalid line range"
+            try:
+                line_count = sum(
+                    1 for _ in source_path.open("r", encoding="utf-8", errors="ignore")
+                )
+            except OSError:
+                return "file unreadable"
+            if end > line_count:
+                return "line range exceeds file bounds"
+            return None
 
         raw = normalize_citation_ref(citation, self._source_root_for_citations())
         if is_source_looking_url(raw):

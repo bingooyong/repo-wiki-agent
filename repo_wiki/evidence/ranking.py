@@ -384,6 +384,49 @@ def _infer_service_name_from_page(page: WikiPagePlan) -> str | None:
     return None
 
 
+def _evidence_roots_for_non_service_page(page: WikiPagePlan) -> list[str]:
+    """Derive evidence roots for pages without an inferable service name (design D7).
+
+    Roots come from ``source_requirements.modules`` (module names or paths) and the
+    parent directories of ``source_requirements.files``. Empty roots mean we must not
+    invent ownership: callers fall back to scratch + existence checks only.
+    """
+    sr = page.source_requirements
+    roots: list[str] = []
+    if sr:
+        for module in sr.modules:
+            normalized = str(module).replace("\\", "/").strip("/")
+            if normalized:
+                roots.append(normalized)
+        for file_req in sr.files:
+            parent = Path(str(file_req).replace("\\", "/")).parent.as_posix()
+            if parent not in ("", "."):
+                roots.append(parent)
+    return roots
+
+
+def _within_evidence_roots(file_path: str, roots: list[str]) -> bool:
+    """Whether a candidate file lies inside one of the page's evidence roots."""
+    norm = str(file_path).replace("\\", "/").lower()
+    parts = [part for part in norm.split("/") if part]
+    for root in roots:
+        r = root.replace("\\", "/").strip("/").lower()
+        if not r:
+            continue
+        if "/" in r:
+            if norm.startswith(r + "/") or ("/" + r + "/") in norm:
+                return True
+        else:
+            if r in parts:
+                return True
+            if any(
+                part == r or part.startswith(r + "-") or part.startswith(r + "_")
+                for part in parts[:-1]
+            ):
+                return True
+    return False
+
+
 def filter_ranked_candidates_by_ownership(
     page: WikiPagePlan,
     candidates: list[EvidenceCandidate],
@@ -395,8 +438,18 @@ def filter_ranked_candidates_by_ownership(
     )
 
     service_name = _infer_service_name_from_page(page)
-    if not service_name:
-        return candidates
+    if not service_name or "/" in service_name:
+        # D7: non-service pages (API_REFERENCE/DATA_MODELS/ARCHITECTURE without a
+        # service name, or whose "service" is really a module path) still get
+        # root-scoped ownership when roots are declared.
+        roots = _evidence_roots_for_non_service_page(page)
+        if not roots:
+            return candidates
+        return [
+            candidate
+            for candidate in candidates
+            if _within_evidence_roots(candidate.span.file_path, roots)
+        ]
 
     module_paths: list[str] = []
     if page.source_requirements and page.source_requirements.modules:

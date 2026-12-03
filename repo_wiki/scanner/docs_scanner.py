@@ -372,6 +372,29 @@ def is_init_generated_doc(rel: str, text: str) -> bool:
 _AGENT_INSTRUCTION_NAMES = frozenset({"AGENTS.md", "CLAUDE.md", "GEMINI.md"})
 _EVAL_REPORT_NAME_RE = re.compile(r"^round\d+-report\.md$", re.IGNORECASE)
 
+# Agent/process scratch directories that must never serve as product citation evidence.
+# Shared by evidence extraction (service), citation whitelist (ranking) and the
+# granularity gate (citation_metrics) so the deny list cannot drift between layers.
+PROCESS_SCRATCH_DIRS = frozenset(
+    {
+        ".omx",
+        ".apm",
+        ".trellis",
+        ".agents",
+        ".claude",
+        ".codex",
+        ".cursor",
+        ".trae",
+        ".opencode",
+        ".tmp",
+        "tmp",
+        ".devkit",
+        ".repo-agent-eval",
+        ".qoder",
+        ".repo-wiki",
+    }
+)
+
 
 def is_eval_or_agent_instruction_doc(rel: str) -> bool:
     """Return True for agent instruction files and eval reports, not product docs."""
@@ -389,6 +412,9 @@ def is_eval_or_agent_instruction_doc(rel: str) -> bool:
 
 def is_product_citation_source(rel: str, text: str = "") -> bool:
     """Return whether a doc may be used as product identity or citation evidence."""
+    rel_n = _normalize_rel_path(rel)
+    if any(part in PROCESS_SCRATCH_DIRS for part in Path(rel_n).parts):
+        return False
     if is_eval_or_agent_instruction_doc(rel):
         return False
     if text and is_init_generated_doc(rel, text):

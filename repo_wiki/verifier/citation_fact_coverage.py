@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from repo_wiki.evidence.citation_renderer import is_placeholder_citation_ref
 
 CITATION_PATTERN = re.compile(r"<cite>\s*([^<]+?)\s*</cite>|\[cite:\s*([^\]]+?)\]")
+FILE_LINK_PATTERN = re.compile(r"\[[^\]\n]*\]\((file://[^)\n]+)\)")
 CODE_FENCE_PATTERN = re.compile(r"^\s*(```|~~~)")
 SOURCE_LOOKING_URL_PATTERN = re.compile(
     r"(?:#L\d+|[?&]L\d+=|/blob/|/tree/|raw\.githubusercontent\.com|"
@@ -52,10 +53,18 @@ def extract_citation_refs_with_lines(markdown: str) -> list[CitationRef]:
 
     refs: list[CitationRef] = []
     for line_no, line in enumerate(markdown.splitlines(), start=1):
+        seen: set[str] = set()
         for match in CITATION_PATTERN.finditer(line):
             raw = match.group(1) or match.group(2) or ""
             raw = raw.strip()
-            if raw and not is_placeholder_citation_ref(raw):
+            if raw and raw not in seen and not is_placeholder_citation_ref(raw):
+                seen.add(raw)
+                refs.append(CitationRef(raw=raw, line=line_no))
+        # Qoder-form section/diagram source links count as repository citations.
+        for match in FILE_LINK_PATTERN.finditer(line):
+            raw = match.group(1).strip()
+            if raw and raw not in seen:
+                seen.add(raw)
                 refs.append(CitationRef(raw=raw, line=line_no))
     return refs
 

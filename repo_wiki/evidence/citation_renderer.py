@@ -25,9 +25,35 @@ _PLACEHOLDER_CITE_BODY = "start-end"
 _CITE_BLOCK_RE = re.compile(r"(<cite>\s*)([^<]+?)(\s*</cite>)")
 _BRACKET_CITE_RE = re.compile(r"(\[cite:\s*)([^\]]+?)(\])")
 _CITE_PATH_SUFFIX_RE = re.compile(r"^(.+?)(:\d+(?:-\d+)?(?:\s*\([^)]+\))?)$")
+_FILE_URI_LINE_ANCHOR_RE = re.compile(r"#L(\d+)(?:-L(\d+))?$", re.IGNORECASE)
 _ROOT_README_MD = "README.md"
 _ROOT_README_FALLBACKS = ("README.rst", "README.txt", "README")
 _ROOT_README_NAMES = (_ROOT_README_MD, *_ROOT_README_FALLBACKS)
+
+# Qoder-compatible source block labels (single Chinese form in production output).
+PAGE_CITE_HEADING = "**本文引用的文件**"
+SECTION_SOURCE_LABEL = "**章节来源**"
+DIAGRAM_SOURCE_LABEL = "**图表来源**"
+
+
+def render_page_cite_block(file_paths: list[str]) -> str:
+    """Render the page-level ``<cite>`` block as a file-level file:// link list.
+
+    Form: ``<cite>`` + ``**本文引用的文件**`` + ``- [path](file://<relpath>)`` items.
+    Returns an empty string when no files are given.
+    """
+    unique: list[str] = []
+    for path in file_paths:
+        rel = str(path).replace("\\", "/").lstrip("/")
+        if rel and rel not in unique:
+            unique.append(rel)
+    if not unique:
+        return ""
+    lines = ["<cite>", PAGE_CITE_HEADING]
+    for rel in unique:
+        lines.append(f"- [{rel}](file://{rel})")
+    lines.append("</cite>")
+    return "\n".join(lines)
 
 
 def unique_root_readme_name(workspace_root: str | Path | None) -> str | None:
@@ -70,14 +96,24 @@ def normalize_citation_ref(raw: str, workspace_root: str | Path | None = None) -
     """Return a citation target the verifier can resolve.
 
     Drops ``file:`` / ``path:`` / ``relpath:`` prefixes. Keeps ``source:`` and
-    bare repo-relative paths, which already pass. Does not rewrite ``file://`` URIs.
+    bare repo-relative paths, which already pass. ``file://`` URIs are parsed:
+    ``file://path#L<start>-L<end>`` becomes ``path:<start>-<end>`` and fragment-less
+    ``file://path`` becomes the bare path (file-level cite).
     When ``README.md`` is missing and exactly one of ``README.rst`` / ``README.txt``
     / ``README`` exists at the repo root, remaps the cite to that file.
     """
     value = raw.strip()
     lowered = value.lower()
     if lowered.startswith("file://"):
-        return value
+        body = value[len("file://") :]
+        anchor = _FILE_URI_LINE_ANCHOR_RE.search(body)
+        if anchor:
+            path_text = body[: anchor.start()]
+            start = anchor.group(1)
+            end = anchor.group(2) or start
+            return _remap_missing_readme_md(f"{path_text}:{start}-{end}", workspace_root)
+        path_text = body.split("#", 1)[0]
+        return _remap_missing_readme_md(path_text, workspace_root)
     for scheme in _DROP_CITATION_SCHEMES:
         if lowered.startswith(scheme):
             value = value[len(scheme) :].lstrip()
@@ -164,6 +200,20 @@ class CiteBlock:
             file_uri = f"./{self.file_path}"
         return f"[{display}]({file_uri})"
 
+    def render_qoder_link(self) -> str:
+        """Render as Qoder-compatible ``file://`` link with ``#L`` range anchor.
+
+        Form: ``[path:start-end (symbol)](file://<relpath>#L<start>-L<end>)``.
+        Paths stay workspace-relative for portability.
+        """
+        rel = self.file_path.replace("\\", "/").lstrip("/")
+        location = f"{rel}:{self.line_start}"
+        if self.line_end != self.line_start:
+            location += f"-{self.line_end}"
+        symbol_part = f" ({self.symbol})" if self.symbol else ""
+        anchor = f"#L{self.line_start}-L{self.line_end}"
+        return f"[{location}{symbol_part}](file://{rel}{anchor})"
+
 
 @dataclass
 class SectionSource:
@@ -183,6 +233,20 @@ class SectionSource:
         for cite in self.citations:
             lines.append(f"    {cite.render()}")
         lines.append("")  # Empty line after block
+        return "\n".join(lines)
+
+    def render_qoder(self) -> str:
+        """Render as Qoder-compatible ``**章节来源**`` block with file:// links.
+
+        Without citations the block carries an explicit 待确认 marker instead of
+        borrowing evidence from another section.
+        """
+        lines = ["**章节来源**"]
+        if not self.citations:
+            lines.append("- 待确认（本节无直接证据）")
+        else:
+            for cite in self.citations:
+                lines.append(f"- {cite.render_qoder_link()}")
         return "\n".join(lines)
 
 
@@ -216,6 +280,20 @@ class DiagramSource:
 
         parts.append("")
         return "\n".join(parts)
+
+    def render_qoder(self) -> str:
+        """Render as Qoder-compatible ``**图表来源**`` block with file:// links.
+
+        Evidence-free minimal diagrams get an explicit 待确认 marker; the
+        granularity gate counts them as uncovered rather than fabricated.
+        """
+        lines = ["**图表来源**"]
+        if not self.evidence_spans:
+            lines.append("- 待确认（本图无直接证据）")
+        else:
+            for span in self.evidence_spans:
+                lines.append(f"- {span.render_qoder_link()}")
+        return "\n".join(lines)
 
 
 @dataclass

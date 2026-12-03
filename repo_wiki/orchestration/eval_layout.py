@@ -289,6 +289,15 @@ class EvalManifest(BaseModel):
 
     stats: dict[str, Any] = Field(default_factory=dict, description="Statistics about the eval run")
 
+    quality_summary: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Per-run hallucination-risk summary (low_confidence/uncertainty/rejected pages, "
+            "invalid citation targets, HARD citation codes, derived hallucination_risk level). "
+            "Empty for legacy runs; the publisher treats an absent summary as unknown."
+        ),
+    )
+
     metadata: dict[str, Any] = Field(default_factory=dict, description="Additional metadata")
 
 
@@ -399,6 +408,7 @@ def generate_manifest(
     content_root: str | None = None,
     runtime_root: str | None = None,
     min_llm_success_ratio: float = 0.5,
+    quality_summary: dict[str, Any] | None = None,
 ) -> EvalManifest:
     """Generate an eval manifest by scanning the output directory.
 
@@ -418,6 +428,9 @@ def generate_manifest(
         runtime_root: Optional runtime root directory path
         min_llm_success_ratio: Minimum real-LLM page share required for READY; below it
             (or on provider circuit-break / mock LLM) the run is NOT_READY
+        quality_summary: Optional hallucination-risk summary built by
+            :func:`repo_wiki.orchestration.hallucination_risk.build_quality_summary`;
+            consumed by the release publish gate (high risk => refuse to publish)
 
     Returns:
         Populated EvalManifest instance
@@ -529,6 +542,7 @@ def generate_manifest(
         files=files,
         evidence=evidence,
         stats=stats or {},
+        quality_summary=quality_summary or {},
         metadata=metadata or {},
     )
 

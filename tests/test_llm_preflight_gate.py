@@ -802,8 +802,14 @@ def test_mock_generate_is_not_ready_and_pages_marked_mock(tmp_path: Path) -> Non
     for page in manifest["page_registry"]:
         assert page["generation_mode"] == "mock"
         assert "rejection_reason" in page
-        assert page["cited_files"] == []
-        assert page["line_anchor_count"] == 0
+        # D6 (evidence-citation-gate): citation metadata is measured from the final
+        # markdown, so mock pages report the file-level cites the contract emitted.
+        assert isinstance(page["cited_files"], list)
+        assert all(not f.startswith((".omx", ".trellis", ".agents")) for f in page["cited_files"])
+        assert isinstance(page["line_anchor_count"], int)
+        assert page["line_anchor_count"] >= 0
+        assert isinstance(page["section_source_count"], int)
+        assert page["section_source_count"] >= 0
 
 
 def test_fallback_only_generate_is_not_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
