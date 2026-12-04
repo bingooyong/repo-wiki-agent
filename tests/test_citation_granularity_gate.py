@@ -20,6 +20,7 @@ from repo_wiki.evidence.citation_renderer import (
     CiteBlock,
     DiagramSource,
     SectionSource,
+    citation_in_evidence,
     normalize_citation_ref,
     render_page_cite_block,
 )
@@ -34,6 +35,7 @@ from repo_wiki.orchestration.runtime_store import EvidenceSpanRecord
 from repo_wiki.orchestration.service import RepoWikiService
 from repo_wiki.planner.schema import SourceRequirement, WikiPagePlan, WikiTaxonomyCategory
 from repo_wiki.scanner.docs_scanner import is_product_citation_source
+from repo_wiki.verifier.citation_fact_coverage import build_claim_coverage
 from repo_wiki.verifier.qoder_parity_metrics import PARITY_METRICS, create_parity_report
 from repo_wiki.verifier.qoder_strict_verifier import (
     QoderLikeVerifierService,
@@ -59,7 +61,9 @@ def _span(
     )
 
 
-def _binding(candidates: list[EvidenceCandidate], insufficient: bool = False) -> PageEvidenceBinding:
+def _binding(
+    candidates: list[EvidenceCandidate], insufficient: bool = False
+) -> PageEvidenceBinding:
     return PageEvidenceBinding(
         page_id="billing-service",
         doc_type="module",
@@ -164,9 +168,7 @@ class TestQoderRenderForms:
         assert rendered.count("src/a.py]") == 1
 
     def test_normalize_citation_ref_parses_file_uri_with_range(self):
-        assert (
-            normalize_citation_ref("file://src/a.py#L10-L20") == "src/a.py:10-20"
-        )
+        assert normalize_citation_ref("file://src/a.py#L10-L20") == "src/a.py:10-20"
         assert normalize_citation_ref("file://src/a.py#L7") == "src/a.py:7-7"
         assert normalize_citation_ref("file://src/a.py") == "src/a.py"
 
@@ -237,9 +239,7 @@ class TestCitationStats:
         assert stats["out_of_bounds_targets"] == ["file://src/short.py#L50-L90"]
 
     def test_granularity_coverages_page_level(self):
-        good = citation_stats(
-            "**章节来源**\n- [a](file://src/a.py#L1-L2)\n"
-        )
+        good = citation_stats("**章节来源**\n- [a](file://src/a.py#L1-L2)\n")
         bad = citation_stats("<cite>src/a.py:1-2</cite>")
         coverages = granularity_coverages([good, bad])
         assert coverages["link_form_coverage"] == 0.5
@@ -390,7 +390,7 @@ class TestNonServiceOwnership:
 
 class TestGranularityGate:
     def _good_page(self) -> str:
-        cite = CiteBlock("src/a.py", 1, 3, symbol="handle").render_qoder_link()
+        cite = CiteBlock("src/a.py", 1, 2, symbol="handle").render_qoder_link()
         return (
             "# Overview\n\n## 简介\n\n"
             "This page describes the billing service implementation in detail. "
@@ -410,6 +410,83 @@ class TestGranularityGate:
         verifier = QoderLikeVerifierService(run, strict=True)
         check = verifier._check_qoder_citation_granularity()
         assert check.status == "PASS", check.message
+
+    def test_citation_must_be_contained_by_declared_evidence_span(self, tmp_path):
+        source = tmp_path / "src" / "a.py"
+        source.parent.mkdir()
+        source.write_text("class Thing:\n    pass\n", encoding="utf-8")
+        spans = [{"path": "src/a.py", "line_start": 1, "line_end": 2}]
+        assert citation_in_evidence("file://src/a.py#L1-L2", spans, tmp_path)
+        assert not citation_in_evidence("file://src/a.py#L1-L3", spans, tmp_path)
+
+    def test_strict_scope_checks_secondary_citations_and_range_end(self, tmp_path):
+        markdown = (
+            "## Sources\n\n"
+            "The supported implementation uses `handle`. <cite>src/a.py:1</cite>\n\n"
+            "**章节来源**\n"
+            "- [wider span](file://src/a.py#L1-L2)\n"
+            "- [different service](file://src/b.py#L1-L1)\n"
+        )
+        run, _ = _candidate_run(
+            tmp_path,
+            {"sources.md": markdown},
+            {"src/a.py": "def handle():\n    pass\n", "src/b.py": "elsewhere\n"},
+        )
+        manifest_path = run / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["metadata"] = {"citation_provenance_version": 1}
+        manifest["page_registry"] = [
+            {
+                "path": "sources.md",
+                "evidence_roots": ["src/a.py"],
+                "evidence_spans": [{"path": "src/a.py", "line_start": 1, "line_end": 1}],
+            }
+        ]
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        verifier = QoderLikeVerifierService(run, strict=True)
+        check = verifier._check_qoder_citation_evidence_scope()
+        assert check.reason_code == "QODER_CITATION_EVIDENCE_SCOPE"
+        assert check.details["invalid_count"] == 2
+        assert verifier._check_qoder_claim_citation_coverage().status == "PASS"
+
+    def test_duplicate_sources_cannot_cover_another_diagram_or_section(self, tmp_path):
+        anchor = "[valid](file://src/a.py#L1-L1)"
+        diagram = "```mermaid\ngraph LR\nA-->B\n```\n\n"
+        markdown = (
+            f"## Supported\n\n{diagram}**图表来源**\n- {anchor}\n\n"
+            f"**图表来源**\n- {anchor}\n\n**章节来源**\n- {anchor}\n\n"
+            f"## Pending\n\n{diagram}**章节来源**\n- 待确认\n"
+        )
+        run, source = _candidate_run(tmp_path, {"two.md": markdown}, {"src/a.py": "example\n"})
+        stats = citation_stats(markdown, source)
+        assert stats["mermaid_block_count"] == stats["eligible_section_count"] == 2
+        assert stats["sourced_diagram_count"] == stats["sourced_section_count"] == 1
+        assert stats["diagram_source_missing_count"] == 1
+        check = QoderLikeVerifierService(run, strict=True)._check_qoder_citation_granularity()
+        assert check.reason_code == "QODER_CITATION_GRANULARITY_LOW"
+        assert check.details["coverages"]["section_source_coverage"] == 0.5
+        assert check.details["coverages"]["diagram_source_coverage"] == 0.5
+
+    def test_claim_support_requires_literal_in_bound_excerpt(self):
+        markdown = (
+            "# T\n\n## 简介\n\n"
+            "The `Thing` service implements the repository contract in detail.\n"
+            "<cite>src/a.py:1-2</cite>\n"
+        )
+        unsupported = build_claim_coverage(
+            markdown,
+            page="t",
+            valid_repo_citation_lines={5},
+            cited_source_lines={5: ["class Other: pass"]},
+        )
+        supported = build_claim_coverage(
+            markdown,
+            page="t",
+            valid_repo_citation_lines={5},
+            cited_source_lines={5: ["class Thing: pass"]},
+        )
+        assert unsupported["ratio"] == 0
+        assert supported["ratio"] == 1
 
     def test_plain_cites_fail_granularity(self, tmp_path):
         page = (
@@ -514,10 +591,12 @@ class TestGranularityGate:
 
 class TestManifestAndParity:
     def test_manifest_citation_fields_populated(self, tmp_path):
+        source = tmp_path / "src" / "a.py"
+        source.parent.mkdir()
+        source.write_text("a\nb\nc\n", encoding="utf-8")
         cite = CiteBlock("src/a.py", 1, 3).render_qoder_link()
         markdown = (
-            "# T\n\n**章节来源**\n- " + cite + "\n\n"
-            + render_page_cite_block(["src/a.py"]) + "\n"
+            "# T\n\n**章节来源**\n- " + cite + "\n\n" + render_page_cite_block(["src/a.py"]) + "\n"
         )
         page_file = tmp_path / "page.md"
         page_file.write_text(markdown, encoding="utf-8")
@@ -551,13 +630,10 @@ class TestManifestAndParity:
         content.mkdir()
         cite = CiteBlock("src/a.py", 1, 3).render_qoder_link()
         (content / "overview.md").write_text(
-            "# T\n\n**章节来源**\n- " + cite + "\n\n"
-            + render_page_cite_block(["src/a.py"]) + "\n",
+            "# T\n\n**章节来源**\n- " + cite + "\n\n" + render_page_cite_block(["src/a.py"]) + "\n",
             encoding="utf-8",
         )
-        (content / "plain.md").write_text(
-            "# T\n\n<cite>src/a.py:1-3</cite>\n", encoding="utf-8"
-        )
+        (content / "plain.md").write_text("# T\n\n<cite>src/a.py:1-3</cite>\n", encoding="utf-8")
         report = create_parity_report(tmp_path)
         by_name = {m.metric_name: m for m in report.metrics}
         assert by_name["link_form_coverage"].measured_value == 0.5

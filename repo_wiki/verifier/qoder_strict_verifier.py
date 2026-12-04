@@ -60,6 +60,7 @@ class QoderLikeSeverityThreshold(SeverityThreshold):
         "QODER_CITATION_INVALID",
         "QODER_CITATION_SCRATCH_SOURCE",
         "QODER_CITATION_GRANULARITY_LOW",
+        "QODER_CITATION_EVIDENCE_SCOPE",
         "QODER_CITATION_FACT_COVERAGE_LOW",
         "QODER_REQUIRED_INVENTORY_MISSING",
         "QODER_OWNER_COVERAGE_MISSING",
@@ -154,6 +155,7 @@ class QoderLikeVerifierService(VerifierService):
             self._check_qoder_unresolved_fact_conflicts(),
             self._check_qoder_critical_false_facts(),
             self._check_qoder_citation_targets(),
+            self._check_qoder_citation_evidence_scope(),
             self._check_qoder_claim_citation_coverage(),
             self._check_qoder_owner_inventory_coverage(),
             self._check_qoder_content_presence(),
@@ -663,8 +665,8 @@ class QoderLikeVerifierService(VerifierService):
     def _check_qoder_citation_granularity(self) -> CheckResult:
         """HARD granularity gate (design D5): link form, #L anchors, section/diagram sources.
 
-        Presence-only checks cannot represent citation quality; this gate measures
-        page-level coverage via the shared ``citation_stats`` source of truth.
+        Measure provenance coverage by section and diagram, with page-level link
+        and anchor metrics.
         Thresholds live in ``qoder_like.citation_granularity`` profile config.
         """
         from repo_wiki.evidence.citation_metrics import citation_stats, granularity_coverages
@@ -676,15 +678,24 @@ class QoderLikeVerifierService(VerifierService):
             return self._skip_check("citation-granularity", "content-only fixture mode")
 
         source_root = self._source_root_for_citations()
+        versioned, entries = self._declared_citation_evidence()
         per_page: list[dict[str, Any]] = []
+        label_violations: list[dict[str, Any]] = []
         for page in content_dir.rglob("*.md"):
+            relative = page.relative_to(content_dir).as_posix()
             try:
                 text = page.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            if len(text.strip()) < 100:
-                continue
-            per_page.append(citation_stats(text, source_root))
+            spans = entries.get(relative, {}).get("evidence_spans")
+            if not isinstance(spans, list) or not all(isinstance(span, dict) for span in spans):
+                spans = [] if versioned else None
+            stats = citation_stats(text, source_root, evidence_spans=spans)
+            per_page.append(stats)
+            if stats["noncanonical_source_labels"]:
+                label_violations.append(
+                    {"page": relative, "labels": stats["noncanonical_source_labels"]}
+                )
         if not per_page:
             return self._skip_check("citation-granularity", "No substantial markdown pages")
 
@@ -705,7 +716,27 @@ class QoderLikeVerifierService(VerifierService):
             "pages": len(per_page),
             "coverages": {name: round(value, 4) for name, value in coverages.items()},
             "thresholds": requirements,
+            "sections": sum(stats["eligible_section_count"] for stats in per_page),
+            "sourced_sections": sum(stats["sourced_section_count"] for stats in per_page),
+            "diagrams": sum(stats["mermaid_block_count"] for stats in per_page),
+            "sourced_diagrams": sum(stats["sourced_diagram_count"] for stats in per_page),
+            "diagrams_missing_source_block": sum(
+                stats["diagram_source_missing_count"] for stats in per_page
+            ),
         }
+        if label_violations or details["diagrams_missing_source_block"]:
+            return CheckResult(
+                name="qoder-citation-granularity",
+                status="FAIL",
+                message="Each diagram needs a source block and source labels must be canonical",
+                details={
+                    **details,
+                    "label_violations": label_violations[:30],
+                    "below_threshold": below,
+                },
+                reason_code="QODER_CITATION_GRANULARITY_LOW",
+                gate_type=GateType.HARD,
+            )
         if below:
             return CheckResult(
                 name="qoder-citation-granularity",
@@ -1605,7 +1636,9 @@ class QoderLikeVerifierService(VerifierService):
                     name="qoder-critical-false-facts",
                     status="PASS",
                     message="Structured inventories declare no fact-bearing entities",
-                    details={"inventory_types": ["sources", "apis", "services", "models", "runtimes"]},
+                    details={
+                        "inventory_types": ["sources", "apis", "services", "models", "runtimes"]
+                    },
                     gate_type=GateType.HARD,
                 )
             return self._skip_check("critical-false-facts", "No structured inventories")
@@ -1712,8 +1745,74 @@ class QoderLikeVerifierService(VerifierService):
             gate_type=GateType.HARD,
         )
 
+    def _declared_citation_evidence(self) -> tuple[bool, dict[str, dict[str, Any]]]:
+        payload = self._load_manifest_payload(self.root) or {}
+        metadata = payload.get("metadata")
+        versioned = isinstance(metadata, dict) and "citation_provenance_version" in metadata
+        registry = payload.get("page_registry")
+        return versioned, {
+            entry["path"]: entry
+            for entry in registry
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+        } if isinstance(registry, list) else {}
+
+    def _check_qoder_citation_evidence_scope(self) -> CheckResult:
+        from repo_wiki.evidence.citation_renderer import citation_in_evidence
+        from repo_wiki.evidence.ranking import _within_evidence_roots
+        from repo_wiki.verifier.citation_fact_coverage import (
+            extract_citation_refs_with_lines,
+            is_external_url,
+        )
+
+        content_dir = self._find_content_dir()
+        versioned, entries = self._declared_citation_evidence()
+        if not content_dir or not (
+            versioned
+            or any(
+                "evidence_roots" in entry or "evidence_spans" in entry for entry in entries.values()
+            )
+        ):
+            return self._skip_check("citation-evidence-scope", "No page evidence declarations")
+        source_root = self._source_root_for_citations()
+        invalid: list[dict[str, Any]] = []
+        for page in sorted(content_dir.rglob("*.md")):
+            rel = page.relative_to(content_dir).as_posix()
+            entry = entries.get(rel, {})
+            roots, spans = entry.get("evidence_roots", []), entry.get("evidence_spans")
+            if not isinstance(roots, list) or not all(isinstance(root, str) for root in roots):
+                invalid.append({"page": rel, "problem": "invalid evidence_roots"})
+                continue
+            if (versioned or spans is not None) and (
+                not isinstance(spans, list) or not all(isinstance(span, dict) for span in spans)
+            ):
+                invalid.append({"page": rel, "problem": "missing or invalid evidence_spans"})
+                continue
+            for ref in extract_citation_refs_with_lines(page.read_text(encoding="utf-8")):
+                if is_external_url(ref.raw):
+                    continue
+                normalized = normalize_citation_ref(ref.raw, source_root).removeprefix("source:")
+                path = normalized.split(":", 1)[0].strip()
+                if (roots and not _within_evidence_roots(path, roots)) or (
+                    spans is not None and not citation_in_evidence(ref.raw, spans, source_root)
+                ):
+                    invalid.append({"page": rel, "line": ref.line, "citation": ref.raw})
+        return CheckResult(
+            name="qoder-citation-evidence-scope",
+            status="FAIL" if invalid else "PASS",
+            message=f"{len(invalid)} citation evidence-scope violations"
+            if invalid
+            else "Citations respect declared page evidence",
+            details={"invalid": invalid[:30], "invalid_count": len(invalid)},
+            reason_code="QODER_CITATION_EVIDENCE_SCOPE" if invalid else "",
+            gate_type=GateType.HARD,
+        )
+
     def _check_qoder_claim_citation_coverage(self) -> CheckResult:
         """Hard gate release candidates on claim/fact-level repository citation coverage."""
+        from repo_wiki.evidence.citation_renderer import (
+            citation_in_evidence,
+            repository_citation_range,
+        )
         from repo_wiki.verifier.citation_fact_coverage import (
             build_claim_coverage,
             extract_citation_refs_with_lines,
@@ -1729,16 +1828,40 @@ class QoderLikeVerifierService(VerifierService):
         total = 0
         covered = 0
         uncovered: list[dict[str, object]] = []
+        versioned, entries = self._declared_citation_evidence()
+        source_root = self._source_root_for_citations()
+        source_lines: dict[str, list[str]] = {}
         for page in content_dir.rglob("*.md"):
             text = page.read_text(encoding="utf-8", errors="ignore")
             rel = page.relative_to(content_dir).as_posix()
-            valid_repo_lines = {
-                ref.line
-                for ref in extract_citation_refs_with_lines(text)
-                if not is_external_url(ref.raw) and self._validate_citation_ref(ref.raw) is None
-            }
+            spans = entries.get(rel, {}).get("evidence_spans")
+            require_support = versioned or isinstance(spans, list)
+            excerpts: dict[int, list[str]] = {}
+            for ref in extract_citation_refs_with_lines(text):
+                location = repository_citation_range(ref.raw, source_root)
+                if not location or is_external_url(ref.raw) or self._validate_citation_ref(ref.raw):
+                    continue
+                if require_support and (
+                    not isinstance(spans, list)
+                    or not all(isinstance(span, dict) for span in spans)
+                    or not citation_in_evidence(ref.raw, spans, source_root)
+                ):
+                    continue
+                path, start, end = location
+                if path not in source_lines:
+                    source_lines[path] = (
+                        (source_root / path)
+                        .read_text(encoding="utf-8", errors="ignore")
+                        .splitlines()
+                    )
+                excerpts.setdefault(ref.line, []).append(
+                    "\n".join(source_lines[path][start - 1 : end])
+                )
             page_coverage = build_claim_coverage(
-                text, page=rel, valid_repo_citation_lines=valid_repo_lines
+                text,
+                page=rel,
+                valid_repo_citation_lines=set(excerpts),
+                cited_source_lines=excerpts if require_support else None,
             )
             page_total = page_coverage["total"]
             page_covered = page_coverage["covered"]
@@ -2295,9 +2418,13 @@ class QoderLikeVerifierService(VerifierService):
             return False
         if any(part == ".." for part in path.parts):
             return False
-        if any(ch in value for ch in ("\n", "\r", "\0")):
+        if any(ch in value for ch in ("\n", "\r", "\0", "\\")):
             return False
-        return bool(value.strip())
+        root = self._source_root_for_citations().resolve()
+        try:
+            return bool(value.strip()) and (root / path).resolve().is_relative_to(root)
+        except (OSError, RuntimeError):
+            return False
 
     def _check_qoder_stale_commit(self) -> CheckResult:
         current = self._git_commit(self.root)

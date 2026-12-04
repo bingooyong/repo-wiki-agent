@@ -425,8 +425,10 @@ class RepoWikiService:
         stage.start("scan")
         scanner = RepositoryScanner(self.config)
         snapshot, scanned_files = scanner.scan_with_files()
-        source_hashes = {item.path.as_posix(): hashlib.sha256(item.text.encode()).hexdigest()
-                         for item in scanned_files}
+        source_hashes = {
+            item.path.as_posix(): hashlib.sha256(item.text.encode()).hexdigest()
+            for item in scanned_files
+        }
         stage.stop("scan")
         info(
             "stage scan completed "
@@ -502,14 +504,17 @@ class RepoWikiService:
         prior = [
             (rid, directory, data)
             for rid, directory, data in discover_runs(Path(eval_profile.root))
-            if data.get("target_repo") == str(self.root) and data.get("profile") == eval_profile.name
+            if data.get("target_repo") == str(self.root)
+            and data.get("profile") == eval_profile.name
         ]
         baseline = max(prior, key=lambda item: (item[1] == output_dir, item[0]), default=None)
         previous_pages: dict[str, Path] = {}
         previous = baseline[2] if baseline else {}
         if baseline:
             old_content = eval_profile.get_content_dir(baseline[1].name).resolve()
-            for item in previous.get("stats", {}).get("content_layout", {}).get("path_mappings", []):
+            for item in (
+                previous.get("stats", {}).get("content_layout", {}).get("path_mappings", [])
+            ):
                 path = (old_content / item["relative_path"]).resolve()
                 if path.is_relative_to(old_content):
                     previous_pages[item["source_path"]] = path
@@ -527,7 +532,17 @@ class RepoWikiService:
             content_stats=content_stats,
             workspace_root=self.root,
             evidence_roots_by_source={
-                page.output_path: _evidence_roots_for_non_service_page(page)
+                page.output_path: _evidence_roots_for_non_service_page(page) for page in plan.pages
+            },
+            evidence_spans_by_source={
+                page.output_path: [
+                    {
+                        "path": candidate.span.file_path,
+                        "line_start": candidate.span.line_start,
+                        "line_end": candidate.span.line_end,
+                    }
+                    for candidate in evidence_bindings[page.page_id].candidates
+                ]
                 for page in plan.pages
             },
         )
@@ -563,8 +578,11 @@ class RepoWikiService:
         from repo_wiki.orchestration.generation_invalidation import finalize_knowledge_card_cache
 
         card_cache = finalize_knowledge_card_cache(
-            output_dir, baseline[1] if baseline else None, source_hashes,
-            self._resolve_composer_cache_path(output_dir), self.root,
+            output_dir,
+            baseline[1] if baseline else None,
+            source_hashes,
+            self._resolve_composer_cache_path(output_dir),
+            self.root,
         )
         if card_cache is not None:
             incremental["knowledge_cards"] = card_cache
@@ -672,6 +690,7 @@ class RepoWikiService:
                 "llm_success_ratio": composition["llm"].get("llm_success_ratio"),
                 "min_llm_success_ratio": self._resolve_min_llm_success_ratio(),
                 "knowledge_index": "repowiki/knowledge/zh/_index.yaml",
+                "citation_provenance_version": 1,
             },
             min_llm_success_ratio=self._resolve_min_llm_success_ratio(),
             quality_summary=quality_summary,
@@ -997,11 +1016,14 @@ class RepoWikiService:
         from repo_wiki.scanner.docs_scanner import is_product_citation_source
         from repo_wiki.scanner.source_spans import SourceSpanExtractor
 
-        files = scanned_files if scanned_files is not None else list(
-            RepositoryScanner(self.config).iter_scanned_files()
+        files = (
+            scanned_files
+            if scanned_files is not None
+            else list(RepositoryScanner(self.config).iter_scanned_files())
         )
         extractor = SourceSpanExtractor()
         spans: list[EvidenceSpanRecord] = []
+
         # Reserve evidence for product code before large documentation and test trees.
         def priority(item: ScannedFile) -> tuple[bool, bool, str]:
             path = item.path
@@ -1016,11 +1038,18 @@ class RepoWikiService:
                 continue
             lines = item.text.splitlines()
             for span in extractor.extract_from_file(item.path, item.text):
-                spans.append(EvidenceSpanRecord(
-                    digest=span.digest, file_path=span.file, line_start=span.line_start,
-                    line_end=span.line_end, language=span.language, symbol=span.symbol,
-                    span_text="\n".join(lines[span.line_start - 1:span.line_end]), confidence=1.0,
-                ))
+                spans.append(
+                    EvidenceSpanRecord(
+                        digest=span.digest,
+                        file_path=span.file,
+                        line_start=span.line_start,
+                        line_end=span.line_end,
+                        language=span.language,
+                        symbol=span.symbol,
+                        span_text="\n".join(lines[span.line_start - 1 : span.line_end]),
+                        confidence=1.0,
+                    )
+                )
                 if len(spans) == 3000:
                     return spans
         return spans
@@ -1067,6 +1096,7 @@ class RepoWikiService:
         content_stats: dict[str, Any],
         workspace_root: str | Path | None = None,
         evidence_roots_by_source: dict[str, list[str]] | None = None,
+        evidence_spans_by_source: dict[str, list[dict[str, object]]] | None = None,
     ) -> list[dict[str, Any]]:
         """Join composer per-page mode/reason onto manifest ``page_registry`` entries.
 
@@ -1087,6 +1117,7 @@ class RepoWikiService:
         }
         meta_by_relative: dict[str, dict[str, Any]] = {}
         roots_by_relative: dict[str, list[str]] = {}
+        spans_by_relative: dict[str, list[dict[str, object]]] = {}
         for mapping in content_stats.get("path_mappings", []):
             if not isinstance(mapping, dict):
                 continue
@@ -1097,6 +1128,8 @@ class RepoWikiService:
                 meta_by_relative[relative_path] = meta
             if evidence_roots_by_source and source_path in evidence_roots_by_source:
                 roots_by_relative[relative_path] = list(evidence_roots_by_source[source_path])
+            if evidence_spans_by_source is not None:
+                spans_by_relative[relative_path] = evidence_spans_by_source.get(source_path, [])
         for entry in page_registry:
             meta = meta_by_relative.get(str(entry.get("path")))
             entry["generation_mode"] = (
@@ -1106,12 +1139,17 @@ class RepoWikiService:
             entry["page_id"] = (meta or {}).get("page_id") or None
             entry["low_confidence"] = bool((meta or {}).get("low_confidence", False))
             entry["uncertainty_reasons"] = list((meta or {}).get("uncertainty_reasons") or [])
+            spans = spans_by_relative.get(str(entry.get("path")), [])
             stats: dict[str, Any] = {}
             abs_path = entry.get("absolutePath")
             if isinstance(abs_path, str) and abs_path:
                 try:
                     markdown = Path(abs_path).read_text(encoding="utf-8", errors="ignore")
-                    stats = citation_stats(markdown, workspace_root)
+                    stats = citation_stats(
+                        markdown,
+                        workspace_root,
+                        evidence_spans=spans if evidence_spans_by_source is not None else None,
+                    )
                 except OSError:
                     stats = {}
             entry["cited_files"] = list(stats.get("cited_files", []))
@@ -1119,15 +1157,24 @@ class RepoWikiService:
             entry["section_source_count"] = int(stats.get("section_source_count", 0))
             entry["eligible_section_count"] = int(stats.get("eligible_section_count", 0))
             entry["sourced_section_count"] = int(stats.get("sourced_section_count", 0))
-            entry["section_source_pending_count"] = int(stats.get("section_source_pending_count", 0))
+            entry["section_source_pending_count"] = int(
+                stats.get("section_source_pending_count", 0)
+            )
             entry["scratch_target_count"] = len(stats.get("scratch_targets", []))
             entry["out_of_bounds_target_count"] = len(stats.get("out_of_bounds_targets", []))
             entry["missing_target_count"] = len(stats.get("missing_targets", []))
             entry["evidence_roots"] = roots_by_relative.get(str(entry.get("path")), [])
+            if evidence_spans_by_source is not None:
+                entry["evidence_spans"] = spans
+            entry["mermaid_block_count"] = int(stats.get("mermaid_block_count", 0))
+            entry["sourced_diagram_count"] = int(stats.get("sourced_diagram_count", 0))
         return page_registry
 
     def _preflight_qoder_like_llm(
-        self, *, probe: bool = True, bundle: tuple[Any, LLMProviderConfig, dict[str, Any]] | None = None
+        self,
+        *,
+        probe: bool = True,
+        bundle: tuple[Any, LLMProviderConfig, dict[str, Any]] | None = None,
     ) -> tuple[tuple[Any, LLMProviderConfig, dict[str, Any]], Any]:
         """Resolve the LLM bundle and preflight it *before* any compose work.
 
@@ -1245,7 +1292,10 @@ class RepoWikiService:
             dependency_fingerprint,
             page_dependency_files,
         )
-        dependencies = page_dependency_files(plan.pages, evidence_bindings, snapshot, source_hashes or {})
+
+        dependencies = page_dependency_files(
+            plan.pages, evidence_bindings, snapshot, source_hashes or {}
+        )
         quality_warnings: list[dict[str, str]] = []
         target_mermaid_pages = max(1, math.ceil(len(pages_to_compose) * 0.3))
         compose_concurrency = self._resolve_llm_concurrency()
@@ -1434,10 +1484,20 @@ class RepoWikiService:
                 model_name=llm_config.model,
                 temperature=llm_config.temperature,
                 max_tokens=composer.request_max_tokens,
-                provider=json.dumps([llm_summary.get("mode"), llm_config.provider,
-                                     llm_summary.get("effective_provider"), llm_config.base_url]),
-                prompt=json.dumps([composer.system_prompt, input_data.rendered_prompt, llm_config.max_tokens]),
-                dependency_hash=dependency_fingerprint(dependencies[page.page_id], source_hashes or {}),
+                provider=json.dumps(
+                    [
+                        llm_summary.get("mode"),
+                        llm_config.provider,
+                        llm_summary.get("effective_provider"),
+                        llm_config.base_url,
+                    ]
+                ),
+                prompt=json.dumps(
+                    [composer.system_prompt, input_data.rendered_prompt, llm_config.max_tokens]
+                ),
+                dependency_hash=dependency_fingerprint(
+                    dependencies[page.page_id], source_hashes or {}
+                ),
             )
             estimated_tokens += page.estimated_tokens or 1000
 
@@ -2002,36 +2062,23 @@ class RepoWikiService:
 
         return content.strip() + "\n"
 
-    def _match_section_candidates(
-        self, heading: str, body: str, candidates: list[Any]
-    ) -> list[Any]:
+    def _match_section_candidates(self, body: str, candidates: list[Any]) -> list[Any]:
         """Conservatively match evidence candidates to one section's own text.
 
-        Reuses ranking normalization/keyword signals. A candidate matches only on
-        a symbol hit, a filename-stem hit, or >=2 heading-keyword overlaps; otherwise
-        the section must emit 待确认 rather than borrow another section's evidence.
+        Recognize an explicit source symbol in the section body. This creates a
+        section source link and leaves claim-level coverage to inline citations.
         """
-        from repo_wiki.evidence.ranking import (
-            _extract_keywords_from_span,
-            _normalize_for_matching,
-        )
-
-        text_norm = _normalize_for_matching(f"{heading}\n{body}")
-        heading_tokens = {t for t in _normalize_for_matching(heading).split() if len(t) >= 4}
-        matched: list[Any] = []
-        for candidate in candidates:
-            span = candidate.span
-            symbol = _normalize_for_matching(str(span.symbol or ""))
-            stem = Path(str(span.file_path).replace("\\", "/")).stem.lower()
-            strong = bool(symbol and len(symbol) >= 4 and symbol in text_norm)
-            if not strong:
-                strong = bool(stem and len(stem) >= 4 and stem in text_norm)
-            if not strong and heading_tokens:
-                span_keywords = _extract_keywords_from_span(span)
-                strong = len(heading_tokens & span_keywords) >= 2
-            if strong:
-                matched.append(candidate)
-        return matched[:3]
+        return [
+            candidate
+            for candidate in candidates
+            if candidate.span.symbol
+            and len(candidate.span.symbol) >= 4
+            and candidate.span.symbol in candidate.span.span_text
+            and re.search(
+                rf"(?<![A-Za-z0-9_]){re.escape(candidate.span.symbol)}(?![A-Za-z0-9_])",
+                body,
+            )
+        ][:3]
 
     def _append_section_sources(self, content: str, candidates: list[Any]) -> str:
         """Append a **章节来源** block at the end of each claim-bearing H2 section."""
@@ -2040,7 +2087,12 @@ class RepoWikiService:
             SOURCE_EXEMPT_HEADINGS,
             _outside_fences,
         )
-        from repo_wiki.evidence.citation_renderer import CiteBlock, SectionSource
+        from repo_wiki.evidence.citation_renderer import (
+            CiteBlock,
+            SectionSource,
+            repository_citation_range,
+        )
+        from repo_wiki.verifier.citation_fact_coverage import extract_citation_refs_with_lines
 
         lines = content.splitlines()
         prose = _outside_fences(lines)
@@ -2057,20 +2109,35 @@ class RepoWikiService:
             if any(_SECTION_LABEL_RE.match(line) for line in body_lines):
                 continue
             body = "\n".join(body_lines)
-            matched = self._match_section_candidates(heading, body, candidates)
+            citations = []
+            seen = set()
+            for ref in extract_citation_refs_with_lines(body):
+                if body_lines[ref.line - 1].lstrip().startswith(("-", "*")) and ref.raw.startswith(
+                    "file://"
+                ):
+                    # Source-list links belong to their original block, including diagram sources.
+                    continue
+                location = repository_citation_range(ref.raw, self.root)
+                if location is None or location in seen:
+                    continue
+                path, first, last = location
+                if any(
+                    c.span.file_path == path
+                    and c.span.line_start <= first <= last <= c.span.line_end
+                    for c in candidates
+                ):
+                    seen.add(location)
+                    citations.append(CiteBlock(path, first, last))
+            if not citations:
+                citations = [
+                    CiteBlock(c.span.file_path, c.span.line_start, c.span.line_end, c.span.symbol)
+                    for c in self._match_section_candidates(body, candidates)
+                ]
             section = SectionSource(
                 section_id=heading,
                 page_id="",
                 doc_type="section",
-                citations=[
-                    CiteBlock(
-                        file_path=candidate.span.file_path,
-                        line_start=candidate.span.line_start,
-                        line_end=candidate.span.line_end,
-                        symbol=candidate.span.symbol,
-                    )
-                    for candidate in matched
-                ],
+                citations=citations[:3],
             )
             insertions[end] = ["", section.render_qoder(), ""]
         if not insertions:
