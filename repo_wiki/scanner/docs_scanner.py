@@ -365,6 +365,8 @@ def is_init_generated_doc(rel: str, text: str) -> bool:
     rel_n = _normalize_rel_path(rel)
     if INIT_STUB_MARKER in text:
         return True
+    if rel_n.startswith("docs/modules/") and text.startswith("# Module: "):
+        return "## Context Strategy" in text and "### Retrieval Chunks" in text
     if rel_n in _INIT_STUB_EXACT_PATHS or rel_n.startswith("docs/sections/"):
         return any(phrase in text for phrase in _INIT_STUB_PHRASES)
     return False

@@ -177,6 +177,28 @@ class TestQoderRenderForms:
 
 
 class TestCitationStats:
+    def test_partial_sections_and_fenced_examples_are_not_coverage(self):
+        markdown = """# Wiki
+## Implemented
+**章节来源**
+- [source](file://src/main.py#L1-L2)
+## Unresolved
+**章节来源**
+- 待确认
+## Missing
+```markdown
+## Example heading
+**章节来源**
+- [example](file://made-up.py#L1-L8)
+```
+## 目录
+"""
+        stats = citation_stats(markdown)
+        assert stats["eligible_section_count"] == 3
+        assert stats["sourced_section_count"] == 1
+        assert stats["section_source_pending_count"] == 1
+        assert stats["cited_files"] == ["src/main.py"]
+
     def test_plain_cites_have_presence_but_zero_granularity(self):
         md = "# T\n\n<cite>src/a.py:1-3</cite>\n"
         stats = citation_stats(md)
