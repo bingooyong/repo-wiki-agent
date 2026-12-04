@@ -27,7 +27,7 @@ from repo_wiki.core.security import (
     sanitize_text,
     should_scan,
 )
-from repo_wiki.scanner.artifacts import is_product_source_path, path_role_for
+from repo_wiki.scanner.artifacts import is_product_fact_path, path_role_for
 from repo_wiki.scanner.fastapi_routes import extract_fastapi_endpoints
 
 _CODE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".java", ".kt"}
@@ -605,7 +605,7 @@ class RepositoryScanner:
         python_files = [
             (file.path.as_posix(), file.text)
             for file in files
-            if file.path.suffix.lower() == ".py" and is_product_source_path(file.path.as_posix())
+            if file.path.suffix.lower() == ".py" and is_product_fact_path(file.path.as_posix())
         ]
         fastapi_endpoints = extract_fastapi_endpoints(python_files)
         fastapi_files = {item.file_path for item in fastapi_endpoints}
@@ -630,7 +630,7 @@ class RepositoryScanner:
             suffix = file.path.suffix.lower()
             if suffix not in _CODE_SUFFIXES:
                 continue
-            if not is_product_source_path(file.path.as_posix()):
+            if not is_product_fact_path(file.path.as_posix()):
                 continue
             module_path = self._choose_module_path(file.path)
             module_name = modules[module_path].name
@@ -767,6 +767,8 @@ class RepositoryScanner:
         models: list[DataModel] = []
         for file in files:
             suffix = file.path.suffix.lower()
+            if not is_product_fact_path(file.path.as_posix()):
+                continue
             module_path = self._choose_module_path(file.path)
             if modules and module_path in modules:
                 module_name = modules[module_path].name

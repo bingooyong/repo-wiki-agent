@@ -141,6 +141,11 @@ def _is_parser_pseudo_fact(path: str) -> bool:
     return path in _PARSER_PSEUDO_FACT_FILES
 
 
+def is_product_fact_path(path: str) -> bool:
+    """Return whether a path is eligible to contribute a product source fact."""
+    return is_product_source_path(path) and not _is_parser_pseudo_fact(path)
+
+
 def should_emit_source_fact(value: Any) -> bool:
     """Return whether an extracted endpoint/model is safe for source-of-truth output.
 
@@ -152,11 +157,7 @@ def should_emit_source_fact(value: Any) -> bool:
     path = _source_fact_path(value)
     if not path:
         return True
-    if not is_product_source_path(path):
-        return False
-    if _is_parser_pseudo_fact(path):
-        return False
-    return True
+    return is_product_fact_path(path)
 
 
 def _filtered_endpoints(snapshot: RepositorySnapshot) -> list[Any]:
