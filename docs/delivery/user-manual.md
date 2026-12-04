@@ -12,7 +12,7 @@
 repo-wiki 是本地优先的 wiki 生成工具，适用于需要自动化文档生成的开发团队。
 
 **前提条件：**
-- Python 3.10+
+- Python 3.11+
 - uv 包管理器
 - LLM API Key（OpenAI-compatible 或 Minimax）
 

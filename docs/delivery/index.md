@@ -28,7 +28,7 @@ docs/delivery/
 | [spec.md](./spec/spec.md) | 项目规格文档（背景、目标、功能范围、假设前提、待确认项） |
 | [requirements.md](./spec/requirements.md) | 功能需求文档（REQ-XXX 编号，含优先级和验收条件） |
 | [design.md](./spec/design.md) | 概要设计文档（架构、模块、接口定义、数据模型） |
-| [tasks.md](./spec/tasks.md) | 任务拆解文档（TASK-XXX 编号，关联 REQ-XXX） |
+| [Trellis 路线图](../../.trellis/tasks/11-22-qoder-plus-roadmap/prd.md) | 当前交付任务、依赖与验收标准 |
 
 ---
 
