@@ -159,7 +159,8 @@
           "description": "Environment variable name that repo-wiki CLI should read for the API key. Empty uses REPO_WIKI_LLM_API_KEY. The actual key is stored only in VS Code SecretStorage."
         }
       }
-    }
+    },
+    "markdown.markdownItPlugins": true
   },
   "dependencies": {
     "js-yaml": "^4.3.2",

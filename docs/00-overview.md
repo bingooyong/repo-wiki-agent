@@ -35,7 +35,9 @@ repo-wiki verify --profile qoder-like --ci --output .repo-agent-eval
 repo-wiki release-publish --output .repo-agent-eval
 ```
 
-插件在目标仓库看到 READY + `navigation_tree` 后才展示侧栏。未 `release-publish` 时可能显示无 Wiki。
+每次生成创建一个 **run**，保存过程产物。**strict verify** 检查这个候选的质量。通过发布门禁后，`release-publish` 发布稳定的 **READY release**。VS Code / Cursor 插件从 `.repo-agent-eval/repowiki/zh/manifest.json` 的 `navigation_tree` 打开长文，从发布元数据读取引用、页面状态和可选的知识卡索引。
+
+尚无可浏览内容时，侧栏会说明原因，并提供生成、验证或发布按钮。候选 run 的 manifest 与 strict 报告用于判断当前进度。
 
 术语边界固定为以下四层：`run` 是生成过程产物，`strict verify` 用于判定候选是否通过质量门禁，`release` 是 READY 稳定发布面，`plugin` 只读取 `.repo-agent-eval/repowiki/zh/manifest.json` 及其已发布内容和元数据。插件不会回退扫描 run 目录或 `docs/`。
 
