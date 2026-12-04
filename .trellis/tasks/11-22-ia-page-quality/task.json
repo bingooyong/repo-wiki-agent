@@ -21,6 +21,6 @@
   "children": [],
   "parent": "11-22-qoder-plus-roadmap",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "IA 合同与 strict 检查已实现。两仓 mock 烟测和 Qoder 快照对比见 docs/eval/2026-12-04-ia-page-quality.md；真实模型生成与发布验收待复核。",
   "meta": {}
 }
