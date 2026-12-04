@@ -143,7 +143,6 @@ compare JSON/Markdown 与重放前哈希位于
 `/tmp/repowiki-matrix.En8OoE/r2-acceptance/`。R1 的整体 **NO-GO** 裁定保持不变，R2 也没有为
 repo-agent dogfood 或 ai-testing 建立 READY release。
 
-## Stop condition
+## 下一次裁定
 
-在至少一个新的、可追溯真实 LLM 多仓矩阵中，所有候选满足 strict PASS、同仓 canonical compare
-达到 READY（适用仓）、人工审核完成，且 READY release 发布成功之前，结论保持 **NO-GO**。
+本仓 dogfood 需在同一候选上完成 strict 验证、人工复核与 READY 发布。每个矩阵仓库需保留各阶段的运行证据、成本及失败原因。ai-testing 的两种产物需与同仓基线比较，逐项说明差距。卷宗依据这些记录更新通用产品成熟度结论。

@@ -3,7 +3,7 @@
   "name": "ia-page-quality",
   "title": "信息架构与页面合同质量提升",
   "description": "按子系统与核心组件组织长文 IA，页面合同化，prose 与 Mermaid 达标，消除列表堆砌和占位符残留。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,

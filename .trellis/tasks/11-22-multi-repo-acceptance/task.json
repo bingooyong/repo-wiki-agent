@@ -3,7 +3,7 @@
   "name": "multi-repo-acceptance",
   "title": "真实 LLM 多仓库验收与 GO 卷宗",
   "description": "在 ai-testing、本仓 dogfood 与五类仓库形态上跑真实 LLM 生成/验证/对比，沉淀成本基准与最终 GO/NOT_READY 卷宗。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,

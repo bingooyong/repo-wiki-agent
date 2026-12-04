@@ -2009,12 +2009,11 @@ class RepoWikiService:
         a symbol hit, a filename-stem hit, or >=2 heading-keyword overlaps; otherwise
         the section must emit 待确认 rather than borrow another section's evidence.
         """
+        from repo_wiki.evidence.citation_renderer import normalize_citation_ref
         from repo_wiki.evidence.ranking import (
             _extract_keywords_from_span,
             _normalize_for_matching,
         )
-
-        from repo_wiki.evidence.citation_renderer import normalize_citation_ref
         from repo_wiki.verifier.citation_fact_coverage import extract_citation_refs_with_lines
 
         explicit_ranges: dict[str, list[tuple[int, int]]] = {}

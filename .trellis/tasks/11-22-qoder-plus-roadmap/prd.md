@@ -25,7 +25,7 @@ repo-agent 当前**没有 READY release**（`.repo-agent-eval/repowiki/zh/` 不�
 
 ## Goal
 
-在保持现有 strict verify 与 READY release 门禁不回退的前提下，完成八条工作流，使 repo-wiki 在 ai-testing 与本仓 dogfood 上同时达到：
+在保持现有 strict verify 与 READY release 门禁不回退的前提下，完成九条工作流，使 repo-wiki 在 ai-testing 与本仓 dogfood 上同时达到：
 
 - 事实源无伪模块/伪实体，关键结论可追溯；
 - 长文 Wiki 与知识卡双形态输出，且与 Qoder baseline 可机器对比；
