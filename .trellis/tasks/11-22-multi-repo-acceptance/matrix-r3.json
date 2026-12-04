@@ -154,5 +154,96 @@
       }
     }
   ],
-  "decision": "NO-GO / NOT_READY. Strict verification and long-form compare failed for both candidates. A separate ai-testing knowledge-card comparison records gaps in module scope, card types, and content depth. Human review remains open. Neither candidate was published."
+  "decision": "NO-GO / NOT_READY. Strict verification and long-form compare failed for both candidates. A separate ai-testing knowledge-card comparison records gaps in module scope, card types, and content depth. Human review remains open. Neither candidate was published.",
+  "strict_replay": {
+    "command": "QoderLikeVerifierService(candidate, strict=True).verify(ci=True)",
+    "scope": "Read-only replay of third-round candidate pages with a later validator. Source and historical reports are preserved.",
+    "results": {
+      "repo-agent": {
+        "validator_commit": "c19be880572fb349084f6ceda06b2e56d3cd2149",
+        "candidate_manifest_sha256": "6280f72a88d357570c9a00859b7a0e9e28875e0782749261c53bab4a96d2f0fd",
+        "original_verify_sha256": "f55a93df98a936348457de3debc4555bae472b897bd94f69dc032b34f3f57525",
+        "report": ".repo-agent-eval/matrix-20261204-r3/repo-agent/strict-replay-c19be88.json",
+        "report_sha256": "2b29237d48de96ec1d12d4987264310f6a5855238211a0de92e14a213d613255",
+        "status": "NOT_READY",
+        "grade": "FAIL",
+        "summary": {
+          "total": 32,
+          "pass": 21,
+          "warn": 1,
+          "fail": 10,
+          "hard_gate_failures": 10,
+          "soft_gate_failures": 0
+        },
+        "hard_gate_codes": [
+          "QODER_UNRESOLVED_FACT_CONFLICT",
+          "QODER_CRITICAL_FALSE_FACT",
+          "QODER_CITATION_INVALID",
+          "QODER_CITATION_FACT_COVERAGE_LOW",
+          "QODER_CITATION_GRANULARITY_LOW",
+          "QODER_FILE_REF_BROKEN",
+          "QODER_API_MERMAID_MISSING",
+          "QODER_API_AGGREGATION_LOW",
+          "QODER_PAGE_DUMP",
+          "QODER_PROSE_TOO_LOW"
+        ],
+        "claim_coverage": {
+          "covered_claims": 1610,
+          "total_claims": 1780,
+          "coverage_ratio": 0.9044943820224719
+        },
+        "sections": {
+          "sourced": 310,
+          "eligible": 350
+        },
+        "diagrams": {
+          "sourced": 22,
+          "eligible": 22
+        }
+      },
+      "ai-testing": {
+        "validator_commit": "c19be880572fb349084f6ceda06b2e56d3cd2149",
+        "candidate_manifest_sha256": "8f339070116b5ef2f86dea1dce5c9a569619961312f4fb0711e9cb5778ed6665",
+        "original_verify_sha256": "a9850970d7d1e6567ab1f851fc3632ea904ed99b6fb7cf65592c53542ecd4aae",
+        "report": ".repo-agent-eval/matrix-20261204-r3/ai-testing/strict-replay-c19be88.json",
+        "report_sha256": "ac4a76ded3d83198d5cf5538d2d3138c770bf771d9dcb6b20767959ab7b1707d",
+        "status": "NOT_READY",
+        "grade": "FAIL",
+        "summary": {
+          "total": 32,
+          "pass": 21,
+          "warn": 0,
+          "fail": 11,
+          "hard_gate_failures": 11,
+          "soft_gate_failures": 0
+        },
+        "hard_gate_codes": [
+          "QODER_UNRESOLVED_FACT_CONFLICT",
+          "QODER_CRITICAL_FALSE_FACT",
+          "QODER_CITATION_INVALID",
+          "QODER_CITATION_EVIDENCE_SCOPE",
+          "QODER_CITATION_FACT_COVERAGE_LOW",
+          "QODER_CITATION_RELEVANCE_MISMATCH",
+          "QODER_CITATION_GRANULARITY_LOW",
+          "QODER_API_MERMAID_MISSING",
+          "QODER_API_AGGREGATION_LOW",
+          "QODER_PAGE_DUMP",
+          "QODER_PROSE_TOO_LOW"
+        ],
+        "claim_coverage": {
+          "covered_claims": 1671,
+          "total_claims": 1806,
+          "coverage_ratio": 0.925249169435216
+        },
+        "sections": {
+          "sourced": 314,
+          "eligible": 354
+        },
+        "diagrams": {
+          "sourced": 23,
+          "eligible": 23
+        }
+      }
+    }
+  }
 }
