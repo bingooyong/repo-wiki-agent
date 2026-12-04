@@ -52,6 +52,32 @@ def test_short_source_path_still_extracts() -> None:
     assert ds._is_plausible_rel_path("src/flask/app.py")
 
 
+def test_extract_claims_skips_relative_docs_and_non_file_source_examples() -> None:
+    text = """Keep `src/legacy/service.py` as a source claim.
+Ignore `docs/old-guide.md`, `src/legacy`, `config.py`, and
+`src/main/java/com/example/demo/App.java`.
+"""
+    _names, path_like = _extract_claims(text)
+    assert path_like == {"src/legacy/service.py"}
+
+
+def test_extract_claims_ignores_fenced_example_paths_but_keeps_inline_reference() -> None:
+    text = """Inline reference: `src/legacy/service.py`.
+
+```bash
+mkdir -p src/example/project
+```
+
+```text
+docs/fictional/guide.md
+```
+"""
+    _names, path_like = _extract_claims(text)
+    assert "src/legacy/service.py" in path_like
+    assert "src/example/project" not in path_like
+    assert "docs/fictional/guide.md" not in path_like
+
+
 def test_scan_with_changelog_excerpt_does_not_raise(tmp_path: Path) -> None:
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "changes.md").write_text(

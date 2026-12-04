@@ -81,6 +81,20 @@ Deprecated endpoint: `/legacy/v1/users`
     assert doc["conflicting_claims"] == []
 
 
+def test_docs_scanner_skips_process_directories(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "kept.md").write_text("# Kept\n", encoding="utf-8")
+    for directory in (".qoder", ".trellis", ".agents"):
+        path = tmp_path / directory
+        path.mkdir()
+        (path / "generated.md").write_text("# Generated\n", encoding="utf-8")
+
+    inventory = scan_repository_docs_inventory(
+        tmp_path, _source_inventory_fixture(), incremental=False, persist_cache=False
+    )
+    assert {doc["path"] for doc in inventory["documents"]} == {"docs/kept.md"}
+
+
 def test_incremental_cache_skips_unchanged_docs(tmp_path: Path) -> None:
     (tmp_path / "README.md").write_text("# Repo\n`UserService`\n", encoding="utf-8")
     scanner = DocumentationScanner(tmp_path)

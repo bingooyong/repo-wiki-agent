@@ -355,6 +355,7 @@ def _specificity(text: str) -> float:
 
 
 _PLAUSIBLE_REL_PATH = re.compile(r"^[A-Za-z0-9_./\\-]+$")
+_SOURCE_PATH_ROOTS = frozenset({"src", "app", "repo_wiki", "tests"})
 
 
 def _is_plausible_rel_path(value: str) -> bool:
@@ -378,19 +379,64 @@ def _repo_path_exists(repo_root: Path, rel: str) -> bool:
         return False
 
 
+def _is_source_artifact_path(value: str) -> bool:
+    """Return whether a path can assert a missing repository source artifact.
+
+    Documentation links, directories, endpoints, and unqualified filenames do
+    not establish that a source artifact went stale.  Those are validated by
+    their respective link/contract checks; this scanner only emits hard source
+    conflicts for qualified source-file references.
+    """
+    normalized = value.replace("\\", "/").lstrip("./")
+    parts = [part for part in normalized.split("/") if part]
+    return (
+        len(parts) >= 2
+        and parts[0] in _SOURCE_PATH_ROOTS
+        and "example" not in {part.casefold() for part in parts}
+        and "." in parts[-1]
+        and not parts[-1].startswith(".")
+    )
+
+
+def _without_fenced_code(text: str) -> str:
+    """Mask fenced examples before extracting repository claims.
+
+    Paths in snippets commonly describe a consumer's project layout rather
+    than this repository.  They must not become stale-source conflicts.
+    """
+    lines: list[str] = []
+    fence = ""
+    for line in text.splitlines(keepends=True):
+        stripped = line.lstrip()
+        if fence:
+            closing = stripped.rstrip()
+            if closing.startswith(fence) and not closing.strip(fence[0]):
+                fence = ""
+            lines.append("\n" if line.endswith("\n") else "")
+            continue
+        marker = re.match(r"^(`{3,}|~{3,})", stripped)
+        if marker:
+            fence = marker.group(1)
+            lines.append("\n" if line.endswith("\n") else "")
+            continue
+        lines.append(line)
+    return "".join(lines)
+
+
 def _extract_claims(text: str) -> tuple[set[str], set[str]]:
     service_like: set[str] = set()
     path_like: set[str] = set()
+    text = _without_fenced_code(text)
     for m in re.findall(r"`([^`]+)`", text):
-        if _is_plausible_rel_path(m):
+        if _is_plausible_rel_path(m) and _is_source_artifact_path(m):
             path_like.add(m.lower())
         for token in re.findall(r"[A-Za-z_][A-Za-z0-9_-]{2,}", m):
             service_like.add(token.lower())
     for token in re.findall(r"\b[A-Za-z_][A-Za-z0-9_-]{2,}\b", text):
         if token.lower().endswith(("service", "api", "model", "router")):
             service_like.add(token.lower())
-    for p in re.findall(r"\b(?:src|app|repo_wiki|docs|tests)/[A-Za-z0-9_./-]+\b", text):
-        if _is_plausible_rel_path(p):
+    for p in re.findall(r"\b(?:src|app|repo_wiki|tests)/[A-Za-z0-9_./-]+\b", text):
+        if _is_plausible_rel_path(p) and _is_source_artifact_path(p):
             path_like.add(p.lower())
     return service_like, path_like
 
@@ -458,6 +504,8 @@ def is_eval_or_agent_instruction_doc(rel: str) -> bool:
         return False
     parts = Path(rel_n).parts
     if any(part == ".repo-agent-eval" for part in parts):
+        return True
+    if len(parts) >= 2 and parts[:2] == ("docs", "eval"):
         return True
     name = Path(rel_n).name
     if name in _AGENT_INSTRUCTION_NAMES:
@@ -533,7 +581,7 @@ class DocumentationScanner:
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         self.cache_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    _SKIP_DIRS = frozenset({".git", ".repo-agent-eval", ".repo-wiki", "node_modules", ".venv"})
+    _SKIP_DIRS = frozenset({".git", "node_modules", ".venv"}) | PROCESS_SCRATCH_DIRS
 
     def _is_skipped_path(self, path: Path) -> bool:
         try:
