@@ -13,7 +13,24 @@ def test_llm_config_default_provider_is_openai() -> None:
     assert LlmConfig().provider == "openai"
 
 
-def test_dumped_llm_config_resolves_to_openai_not_claude() -> None:
+def test_dumped_llm_config_resolves_to_openai_not_claude(monkeypatch) -> None:
+    for name in (
+        "LLM_PROVIDER",
+        "LLM_MODEL",
+        "LLM_BASE_URL",
+        "LLM_API_KEY_ENV",
+        "LLM_MAX_TOKENS",
+        "LLM_TEMPERATURE",
+        "LLM_TIMEOUT",
+        "LLM_MAX_RETRIES",
+        "APP_LLM_MINIMAXI_API_KEY",
+        "APP_LLM_MINIMAXI_MODEL",
+        "APP_LLM_MINIMAXI_BASE_URL",
+        "APP_LLM_MINIMAX_API_KEY",
+        "APP_LLM_MINIMAX_MODEL",
+        "APP_LLM_MINIMAX_BASE_URL",
+    ):
+        monkeypatch.delenv(name, raising=False)
     cfg, _warnings = resolve_llm_config(config=LlmConfig().model_dump())
     assert cfg.provider == "openai"
     assert cfg.model == "gpt-4o-mini"
