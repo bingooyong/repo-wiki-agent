@@ -1382,6 +1382,17 @@ class TestG005SecondRoundVerifierClosure:
         result = QoderLikeVerifierService(run_dir, strict=True).verify(ci=True)
         assert "QODER_CRITICAL_FALSE_FACT" in result.get("hard_gate_codes", [])
 
+    def test_structured_names_in_source_excerpts_are_not_page_claims(self, tmp_path):
+        run_dir, page, _ = self._write_complete_run(tmp_path)
+        page.write_text(
+            page.read_text(encoding="utf-8")
+            + "\n```python\n# High-frequency model name patterns\n"
+            + "# Copy the ghost-service service from the fixture\n```\n",
+            encoding="utf-8",
+        )
+        verifier = QoderLikeVerifierService(run_dir, strict=True)
+        assert verifier._check_qoder_critical_false_facts().status == "PASS"
+
     def test_false_auth_and_data_relationship_claims_fail(self, tmp_path):
         run_dir, page, _ = self._write_complete_run(tmp_path)
         page.write_text(

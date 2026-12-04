@@ -2400,9 +2400,10 @@ class QoderLikeVerifierService(VerifierService):
                 r"\b([A-Za-z][A-Za-z0-9_-]{2,})[^\S\n]+(?:model|entity)\b",
             )
             generic = {"model", "models", "entity", "entities", "data"}
+        prose = "".join(line for _, line in outside_fences(text))
         claims: set[str] = set()
         for pattern in patterns:
-            for value in re.findall(pattern, text):
+            for value in re.findall(pattern, prose):
                 claim = value.strip("`.,;:()[]{} ")
                 if claim and claim.lower() not in generic:
                     claims.add(claim)
