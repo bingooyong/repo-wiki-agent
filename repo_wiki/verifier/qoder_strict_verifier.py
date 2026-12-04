@@ -12,6 +12,12 @@ from repo_wiki.evidence.citation_renderer import (
     is_placeholder_citation_ref,
     normalize_citation_ref,
 )
+from repo_wiki.verifier.markdown_quality import (
+    broken_links,
+    outside_fences,
+    page_volume,
+    prose_counts,
+)
 from repo_wiki.verifier.service import CheckResult, GateType, SeverityThreshold, VerifierService
 
 
@@ -24,6 +30,8 @@ class QoderLikeSeverityThreshold(SeverityThreshold):
         "QODER_CITATION_RELEVANCE_MISMATCH",
         "QODER_TOC_MISSING",
         "QODER_FILE_REF_BROKEN",
+        "QODER_IA_PATH_COLLISION",
+        "CONTENT_UNRESOLVED_PLACEHOLDER",
         "QODER_PAGE_DUMP",
         "QODER_PROSE_TOO_LOW",
         "QODER_FILE_LINE_REF_LOW",
@@ -94,7 +102,6 @@ class QoderLikeSeverityThreshold(SeverityThreshold):
 class QoderLikeVerifierService(VerifierService):
     """Strict verifier focused on qoder-like `content/**` outputs."""
 
-    LOCAL_MARKDOWN_LINK_PATTERN = re.compile(r"\[[^\]\n]+\]\(([^)\n]+)\)")
     MIN_PROSE_DENSITY = 0.30
     MAX_LIST_RATIO = 0.6
     MIN_TOC_COVERAGE = 0.8
@@ -157,6 +164,8 @@ class QoderLikeVerifierService(VerifierService):
             self._check_qoder_toc_presence(),
             self._check_qoder_file_line_ref_coverage(),
             self._check_qoder_file_refs(),
+            self._check_qoder_ia_paths(),
+            self._check_qoder_placeholders(),
             self._check_qoder_mermaid_coverage(),
             self._check_qoder_api_mermaid_presence(),
             self._check_qoder_endpoint_lifecycle_mermaid_presence(),
@@ -201,6 +210,7 @@ class QoderLikeVerifierService(VerifierService):
             "grade": grade,
             "profile": "qoder-like",
             "strict_mode": self.strict,
+            "page_volume": page_volume(self._find_content_dir()),
             "ci_mode": ci,
             "exit_code": exit_code,
             "checks": [check.to_dict() for check in checks],
@@ -830,32 +840,15 @@ class QoderLikeVerifierService(VerifierService):
         )
 
     def _check_qoder_file_refs(self) -> CheckResult:
-        from repo_wiki.generator.io import read_text
-
         content_dir = self._find_content_dir()
         if not content_dir:
             return self._skip_check("file-refs", "No content directory")
-        md_files = list(content_dir.rglob("*.md"))
-        broken_refs: list[str] = []
-        for f in md_files:
-            try:
-                content = read_text(f)
-            except Exception:
-                continue
-            links = self.LOCAL_MARKDOWN_LINK_PATTERN.findall(content)
-            for path in links:
-                path = path.strip()
-                if path.startswith(("#", "http://", "https://", "mailto:")):
-                    continue
-                if not self._is_safe_local_markdown_target(path):
-                    continue
-                try:
-                    ref_path = (f.parent / path).resolve()
-                    exists = ref_path.exists()
-                except OSError:
-                    exists = False
-                if not exists:
-                    broken_refs.append(f"{f.name} -> {path}")
+        root = content_dir.resolve()
+        broken_refs = [
+            f"{page.relative_to(root)} -> {target}"
+            for page in sorted(root.rglob("*.md"))
+            for target in broken_links(page, root)
+        ]
         if broken_refs:
             return CheckResult(
                 name="qoder-file-refs",
@@ -873,14 +866,47 @@ class QoderLikeVerifierService(VerifierService):
             gate_type=GateType.HARD,
         )
 
-    def _is_safe_local_markdown_target(self, target: str) -> bool:
-        if not target or len(target) > 240:
-            return False
-        if any(ch in target for ch in ("\n", "\r", "\0")):
-            return False
-        if ":" in target and not target.startswith("."):
-            return False
-        return True
+    def _check_qoder_ia_paths(self) -> CheckResult:
+        root = self._find_content_dir()
+        if not root:
+            return self._skip_check("ia-paths", "No content directory")
+        collisions = [
+            page.relative_to(root).as_posix()
+            for page in sorted(root.rglob("*.md"))
+            if page.with_suffix("").is_dir() or page.stem.endswith("-2")
+        ]
+        return CheckResult(
+            name="qoder-ia-paths",
+            status="FAIL" if collisions else "PASS",
+            message=f"{len(collisions)} colliding or numbered page paths",
+            details={"paths": collisions},
+            reason_code="QODER_IA_PATH_COLLISION" if collisions else "",
+            gate_type=GateType.HARD,
+        )
+
+    def _check_qoder_placeholders(self) -> CheckResult:
+        root = self._find_content_dir()
+        if not root:
+            return self._skip_check("unresolved-placeholders", "No content directory")
+        findings = []
+        for page in sorted(root.rglob("*.md")):
+            for number, line in outside_fences(page.read_text(encoding="utf-8")):
+                for match in self.PLACEHOLDER_PATTERN.finditer(self._INLINE_CODE.sub("", line)):
+                    findings.append(
+                        {
+                            "path": page.relative_to(root).as_posix(),
+                            "line": number,
+                            "placeholder": match.group(),
+                        }
+                    )
+        return CheckResult(
+            name="qoder-unresolved-placeholders",
+            status="FAIL" if findings else "PASS",
+            message=f"{len(findings)} unresolved template placeholders",
+            details={"unresolved_placeholders": findings},
+            reason_code="CONTENT_UNRESOLVED_PLACEHOLDER" if findings else "",
+            gate_type=GateType.HARD,
+        )
 
     def _check_qoder_mermaid_coverage(self) -> CheckResult:
         from repo_wiki.generator.io import read_text
@@ -1115,9 +1141,8 @@ class QoderLikeVerifierService(VerifierService):
                 content = read_text(f)
             except Exception:
                 continue
-            prose = self._count_prose_chars(content)
-            total = len(content)
-            if total > 0 and (prose / total) < self.MIN_PROSE_DENSITY:
+            prose, total = prose_counts(content)
+            if not total or (prose / total) < self.MIN_PROSE_DENSITY:
                 low_density_pages.append(f.name)
         if low_density_pages:
             return CheckResult(
@@ -2351,29 +2376,6 @@ class QoderLikeVerifierService(VerifierService):
         for f in self.root.rglob("*.md"):
             return f.parent
         return None
-
-    def _count_prose_chars(self, content: str) -> int:
-        lines = content.split("\n")
-        prose_lines = []
-        in_code_block = False
-        for line in lines:
-            stripped = line.strip()
-            if not stripped:
-                continue
-            if stripped.startswith("```"):
-                in_code_block = not in_code_block
-                continue
-            if in_code_block:
-                continue
-            if (
-                stripped.startswith("#")
-                or stripped.startswith("-")
-                or stripped.startswith("*")
-                or stripped.startswith("|")
-            ):
-                continue
-            prose_lines.append(stripped)
-        return len(" ".join(prose_lines))
 
     def _skip_check(self, name: str, reason: str) -> CheckResult:
         return CheckResult(
