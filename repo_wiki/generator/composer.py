@@ -85,6 +85,47 @@ class ComposerInput:
     rendered_prompt: str | None = None
 
 
+@dataclass(frozen=True)
+class _SourceExcerpt:
+    symbol: str | None
+    citation: str
+    block: str
+
+
+def _source_excerpts(binding: PageEvidenceBinding | None) -> dict[str, _SourceExcerpt]:
+    """Present whole lines of the ranked, sanitized binding. Never reopen raw source."""
+    excerpts = {}
+    seen = set()
+    for candidate in binding.candidates[:8] if binding else ():
+        span = candidate.span
+        if span.line_start < 1 or span.line_end < span.line_start:
+            continue
+        lines = []
+        size = 0
+        for line in (
+            (span.span_text or "")
+            .replace("\r\n", "\n")
+            .split("\n")[: min(24, span.line_end - span.line_start + 1)]
+        ):
+            if size + len(line) + 1 > 1600:
+                break
+            lines.append(line)
+            size += len(line) + 1
+        has_text = any(line.strip() for line in lines)
+        end = span.line_start + len(lines) - 1 if has_text else span.line_end
+        ref = f"{span.file_path}:{span.line_start}-{end}"
+        if ref in seen:
+            continue
+        seen.add(ref)
+        body = "\n".join(lines)
+        longest_run = max((len(run) for run in re.findall(r"`+", body)), default=0)
+        fence = "`" * max(3, longest_run + 1)
+        lang = span.language if re.fullmatch(r"[a-zA-Z0-9_+#.-]+", span.language or "") else ""
+        block = f"{fence}{lang}\n{body}\n{fence}" if has_text else ""
+        excerpts[f"S{len(excerpts) + 1}"] = _SourceExcerpt(span.symbol, ref, block)
+    return excerpts
+
+
 @dataclass
 class ComposerOutput:
     """Output from page composition."""
@@ -323,7 +364,11 @@ class LLMPageComposer:
         page_id = input.page_plan.page_id
 
         try:
-            prompt = input.rendered_prompt if input.rendered_prompt is not None else self.render_prompt(input)
+            prompt = (
+                input.rendered_prompt
+                if input.rendered_prompt is not None
+                else self.render_prompt(input)
+            )
             response = await self._call_llm(prompt, input.page_plan.title)
             response_content = self._normalize_markdown_response(
                 response.content, input.page_plan.title
@@ -334,10 +379,20 @@ class LLMPageComposer:
             total_tokens = int(usage.get("total_tokens", 0) or 0)
 
             # Validate output
-            validation_result = self._validate_output(
-                response_content,
-                input,
-            )
+            try:
+                response_content = self._resolve_source_marks(
+                    response_content, input.evidence_binding
+                )
+            except ValueError as exc:
+                validation_result = ValidationResult(
+                    rejected=True,
+                    rejection_reason=str(exc),
+                    citations_preserved=False,
+                    headings_preserved=False,
+                    tokens_used=prompt_tokens + completion_tokens,
+                )
+            else:
+                validation_result = self._validate_output(response_content, input)
             tokens_used = total_tokens or validation_result.tokens_used
 
             if validation_result.rejected:
@@ -418,8 +473,7 @@ class LLMPageComposer:
             prompt = render_prompt_fragment(fragment, context)
         except ValueError:
             prompt = get_prompt_fragment("system") + "\n\n" + context.get("content", "")
-        if input.evidence_binding and input.evidence_binding.candidates:
-            prompt += "\n\n## Evidence Context\n" + self._build_evidence_context(input.evidence_binding)
+        prompt += "\n\n## Evidence Context\n" + self._build_evidence_context(input.evidence_binding)
         return prompt + "\n\n## Article Structure\n" + input.skeleton.render_skeleton_markdown()
 
     def _build_context(self, input: ComposerInput) -> dict[str, Any]:
@@ -438,30 +492,82 @@ class LLMPageComposer:
         sr = page.source_requirements
         if sr:
             context["modules"] = ", ".join(sr.modules) if sr.modules else ""
-            context["endpoints"] = ", ".join(sr.endpoints) if sr.endpoints else ""
+            requested = set(sr.endpoints)
+            routes = []
+            for endpoint in input.context.endpoints:
+                path = endpoint.get("path")
+                method = endpoint.get("method")
+                if not path or not method:
+                    continue
+                route = f"{str(method).upper()} {path}"
+                if path in requested or route in requested:
+                    routes.append(route)
+            context["endpoints"] = ", ".join(dict.fromkeys(routes))
             context["data_models"] = ", ".join(sr.data_models) if sr.data_models else ""
             context["commands"] = ", ".join(sr.commands) if sr.commands else ""
 
         return context
 
-    def _build_evidence_context(self, binding: PageEvidenceBinding) -> str:
-        """Build evidence context string from binding."""
-        if not binding.candidates:
-            return "No evidence available."
+    def _build_evidence_context(self, binding: PageEvidenceBinding | None) -> str:
+        excerpts = _source_excerpts(binding)
+        if not excerpts:
+            return "No source excerpt available. 缺失信息集中写入待确认。"
+        instructions = (
+            "每个事实句或关键列表项末尾紧跟该论点对应的引用，如 <cite>S1</cite>。"
+            "程序会展开为真实路径和行号。来源块不能代替句内引用。"
+            "选取能解释关键判断或数据变化的片段，在对应段后单独一行写 <!-- source:S1 -->，"
+            "程序将插入该编号下的原文。说明输入、分支条件及可观察的结果。"
+            "仅引用直接支持论点的片段；对无法核实的细节在待确认中记一次。"
+        )
+        blocks = []
+        for key, source in excerpts.items():
+            label = f"{key}  <cite>{source.citation}</cite>"
+            if source.symbol:
+                label += f"  ({source.symbol})"
+            blocks.append(f"{label}\n{source.block or '仅有位置索引，行为待确认。'}")
 
-        lines = ["Evidence spans:"]
-        for i, candidate in enumerate(binding.candidates[:8]):  # Limit to 8
-            span = candidate.span
-            symbol_info = f" (symbol: {span.symbol})" if span.symbol else ""
-            snippet = self._compact_snippet(getattr(span, "span_text", "") or "", max_chars=900)
-            if snippet:
-                lines.append(
-                    f"- {span.file_path}:{span.line_start}-{span.line_end}{symbol_info}: {snippet}"
-                )
-            else:
-                lines.append(f"- {span.file_path}:{span.line_start}-{span.line_end}{symbol_info}")
+        return "\n\n".join([instructions, *blocks])
 
-        return "\n".join(lines)
+    def _resolve_source_marks(self, markdown: str, binding: PageEvidenceBinding | None) -> str:
+        """Expand only the author's explicit selections, outside literal code."""
+        if "<!-- source:" not in markdown and not re.search(r"<cite>S[0-9]+</cite>", markdown):
+            return markdown
+        from repo_wiki.verifier.markdown_quality import outside_fences
+
+        sources = _source_excerpts(binding)
+        inserted = set()
+        lines = markdown.splitlines(keepends=True)
+
+        def cite(match: re.Match[str]) -> str:
+            key = match[1]
+            if key not in sources:
+                raise ValueError(f"Unknown bound citation {key}")
+            if not sources[key].block:
+                raise ValueError(f"No source text for {key}")
+            return f"<cite>{sources[key].citation}</cite>"
+
+        for number, line in outside_fences(markdown):
+            marker = re.fullmatch(r"<!-- source:(S[0-9]+) -->", line.strip())
+            if marker:
+                key = marker[1]
+                if key not in sources:
+                    raise ValueError(f"Unknown bound source excerpt {key}")
+                source = sources[key]
+                if not source.block:
+                    raise ValueError(f"No source text for {key}")
+                if key in inserted:
+                    lines[number - 1] = ""
+                else:
+                    lines[number - 1] = f"\n{source.block}\n\n<cite>{source.citation}</cite>\n"
+                    inserted.add(key)
+                continue
+            # A literal inline-code example may contain the citation syntax itself.
+            chunks = re.split(r"(`+[^`]*`+)", line)
+            lines[number - 1] = "".join(
+                re.sub(r"<cite>(S[0-9]+)</cite>", cite, chunk) if i % 2 == 0 else chunk
+                for i, chunk in enumerate(chunks)
+            )
+        return "".join(lines)
 
     def _use_compact_prompt(self) -> bool:
         raw = os.environ.get("REPO_WIKI_COMPACT_LLM_PROMPT", "1").strip().lower()
@@ -470,9 +576,7 @@ class LLMPageComposer:
     def _root_readme_cite_rule(self) -> str:
         name = unique_root_readme_name(self.workspace_root)
         if name and name != "README.md":
-            return (
-                f"- 本仓库根 README 是 `{name}`。只有来源清单给出了它的实际行范围时才能引用。"
-            )
+            return f"- 本仓库根 README 是 `{name}`。只有来源清单给出了它的实际行范围时才能引用。"
         return (
             "- 引用仓库根 README 时必须使用仓库中实际存在的文件名"
             "（README.md / README.rst / README.txt / README），不要引用不存在的文件。"
@@ -480,15 +584,8 @@ class LLMPageComposer:
 
     def _build_compact_prompt(self, input: ComposerInput, context: dict[str, Any]) -> str:
         page = input.page_plan
-        required_headings = [
-            section.heading_text for section in input.skeleton.headings if section.required
-        ]
-        headings_text = "\n".join(f"- {heading}" for heading in required_headings)
-        evidence_context = (
-            self._build_evidence_context(input.evidence_binding)
-            if input.evidence_binding and input.evidence_binding.candidates
-            else "No evidence available."
-        )
+        headings_text = "\n".join(input.page_plan.required_sections)
+        evidence_context = self._build_evidence_context(input.evidence_binding)
         modules = context.get("modules") or "未指定"
         endpoints = context.get("endpoints") or "未指定"
         data_models = context.get("data_models") or "未指定"
@@ -512,7 +609,7 @@ class LLMPageComposer:
 产品身份（必须写入简介，优先于仓库 slug 或通用 api-server/core-platform 表述）：
 {product_description}
 相关模块：{modules}
-相关 API：{endpoints}
+扫描确认且属于本页的路由：{endpoints}。只有源码片段支持时才说明处理行为。
 相关数据模型：{data_models}
 
 写作要求：
@@ -520,7 +617,7 @@ class LLMPageComposer:
 - 必须以 `# {page.title}` 开头。
 - 按证据深度展开。解释源码中可确认的入口、处理步骤、数据与返回值、失败分支，使用能帮助读者复现的代码片段。
 - 必须使用下面的源码证据，不允许编造不存在的模块、API 或版本。
-- 每个事实段落、关键列表项末尾都在同一行写 <cite>，逐字采用下方源码证据中的相对路径和行范围。每个引用必须直接支持前面的结论。
+- 把入口、关键分支与返回结果写成有引用的段落，每段回答一个读者问题。路径放在引用中，代码标识用行内代码。
 - 同一章节有多个独立结论时分别引用。源码没有说明的接口、原因或性能数据只在“待确认”中列出具体问题。
 {self._root_readme_cite_rule()}
 - 使用段落解释为主，列表只用于核心组件或检查项。
@@ -536,38 +633,9 @@ class LLMPageComposer:
 源码证据：
 {evidence_context}
 
-推荐结构：
-## 简介
-说明本页主题在仓库中的职责和边界。
-
-## 项目结构
-说明相关目录、文件和模块如何组织。
-
-## 核心组件
-按证据列出关键类、函数、配置或 API。
-
-## 详细分析
-解释调用关系、数据流或模型关系。
-
-## 依赖关系分析
-说明上下游依赖与变更影响。
-
-## 性能考虑
-指出可能的性能、缓存、批处理或 IO 风险。
-
-## 故障排查指南
-给出基于源码位置的排查步骤。
-
-## 结论
-总结该页面对理解仓库的价值。
+围绕本页主题展开相关的实现路径。把多个独立判断分段，各自就近引用。
+源码只给出接口声明时，说明能确认的签名与边界。无需用重复结论、推测的接口或清单填满章节。
 """
-
-    def _compact_snippet(self, text: str, max_chars: int = 180) -> str:
-        cleaned = " ".join(line.strip() for line in text.splitlines() if line.strip())
-        cleaned = re.sub(r"\s+", " ", cleaned)
-        if len(cleaned) > max_chars:
-            return cleaned[: max_chars - 3].rstrip() + "..."
-        return cleaned
 
     def _build_low_confidence_guidance(self, input: ComposerInput) -> str:
         """Build guidance text for low-confidence pages based on evidence quality.
