@@ -1,0 +1,98 @@
+{
+  "run": "real-20261204-r2",
+  "replay_kind": "post-generation verification, comparison, cost and publication replay; no pages were regenerated",
+  "scope": "Two isolated repository copies with repository-local canonical .qoder baselines.",
+  "isolation_root": "/tmp/repowiki-matrix.En8OoE",
+  "validator_commit": "c51febe",
+  "validator_commit_note": "The verifier replay started after b08989b and c51febe were committed. Later commits are not attributed to this replay.",
+  "commands": {
+    "verify": "repo-wiki verify --profile qoder-like --ci --output <candidate-run-root>",
+    "compare": "repo-wiki compare --target <candidate-run-root> --baseline <canonical-.qoder-repowiki-zh> --output <isolated-comparison-dir> --format both --ci",
+    "cost_estimate": "repo-wiki cost-estimate --output <eval-root> --run real-20261204-r2",
+    "release_publish": "repo-wiki release-publish --output <eval-root> --run real-20261204-r2"
+  },
+  "rows": [
+    {
+      "repo": "repo-agent",
+      "run_id": "real-20261204-r2",
+      "generation_commit": "0d6533fafdd8e0cb8b51b4dd00df4de4bb4803b2",
+      "validator_commit": "c51febe",
+      "generation": {
+        "model": "MiniMax-M2.7",
+        "mode": "real",
+        "pages": 83,
+        "llm_calls": 82,
+        "fallback_pages": 1,
+        "actual_tokens": 418954,
+        "actual_cost_usd": 0.418954
+      },
+      "replay": {
+        "verify_exit": 1,
+        "compare_exit": 1,
+        "cost_estimate_exit": 0,
+        "release_publish_exit": 2,
+        "strict_grade": "FAIL",
+        "strict_summary": {"total": 31, "pass": 21, "warn": 1, "fail": 9, "hard_gate_failures": 9},
+        "page_volume": {"pages": 83, "median_lines": 226},
+        "claim_coverage": {"covered_claims": 1952, "total_claims": 2204, "coverage_ratio": 0.8856624319419237},
+        "hard_reason_codes": [
+          "QODER_PAGE_QUALITY_STATE_DEGRADED",
+          "QODER_UNRESOLVED_FACT_CONFLICT",
+          "QODER_CITATION_INVALID",
+          "QODER_CITATION_FACT_COVERAGE_LOW",
+          "QODER_CITATION_MISSING",
+          "QODER_FILE_REF_BROKEN",
+          "QODER_IA_PATH_COLLISION",
+          "QODER_PAGE_DUMP",
+          "QODER_PROSE_TOO_LOW"
+        ],
+        "compare": {"status": "NOT_READY", "baseline_read_only_verified": true, "baseline_fingerprint": "51ad87bb7dc11f49c07a34e4435aad9d55f0a865494a2522f98048c998f24f21", "baseline_pages": 71, "candidate_pages": 83},
+        "release": {"published": false, "reason": "RELEASE_HALLUCINATION_RISK_HIGH"}
+      },
+      "pre_replay_report_sha256": "7cbc0b1c689b57cb3da5bc261c4622950ba3806baa88561238932c9366878763",
+      "post_replay_report_sha256": "30e2f8de398f7f6ec4c8e5d984f8dd21ce3b9e9c6b1eff4d17f22a1ae78577a8"
+    },
+    {
+      "repo": "ai-testing",
+      "run_id": "real-20261204-r2",
+      "generation_commit": "096d5771959b5346e00394f3a4a1614bb2ccb692",
+      "validator_commit": "c51febe",
+      "generation": {
+        "model": "MiniMax-M2.7",
+        "mode": "real",
+        "pages": 77,
+        "llm_calls": 76,
+        "fallback_pages": 1,
+        "actual_tokens": 403736,
+        "actual_cost_usd": 0.403736
+      },
+      "replay": {
+        "verify_exit": 1,
+        "compare_exit": 1,
+        "cost_estimate_exit": 0,
+        "release_publish_exit": 2,
+        "strict_grade": "FAIL",
+        "strict_summary": {"total": 31, "pass": 21, "warn": 0, "fail": 10, "hard_gate_failures": 10},
+        "page_volume": {"pages": 77, "median_lines": 236},
+        "claim_coverage": {"covered_claims": 2004, "total_claims": 2235, "coverage_ratio": 0.8966442953020134},
+        "hard_reason_codes": [
+          "QODER_PAGE_QUALITY_STATE_DEGRADED",
+          "QODER_UNRESOLVED_FACT_CONFLICT",
+          "QODER_CITATION_INVALID",
+          "QODER_CITATION_FACT_COVERAGE_LOW",
+          "QODER_CITATION_RELEVANCE_MISMATCH",
+          "QODER_FILE_REF_BROKEN",
+          "QODER_IA_PATH_COLLISION",
+          "QODER_API_AGGREGATION_LOW",
+          "QODER_PAGE_DUMP",
+          "QODER_PROSE_TOO_LOW"
+        ],
+        "compare": {"status": "NOT_READY", "baseline_read_only_verified": true, "baseline_fingerprint": "7f7bb54afc6ae66cc82131b7c1abac92834a309905b080f254a0ec7e47520ed3", "baseline_pages": 70, "candidate_pages": 77},
+        "release": {"published": false, "reason": "RELEASE_HALLUCINATION_RISK_HIGH"}
+      },
+      "pre_replay_report_sha256": "884e3f76184e3c5ec5d4ca8210fc28c24f963b20f3a8fe0490bdd9701aebadbe",
+      "post_replay_report_sha256": "a97023fd1d85088d6baf539eb80ebf0c2da774d4542e0efcdceadcfc7f3846ad"
+    }
+  ],
+  "decision": "NO-GO / NOT_READY. R1 remains NO-GO; R2 does not establish a READY release for either isolated candidate."
+}

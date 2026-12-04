@@ -85,13 +85,13 @@ compare exit 2 是预期的安全拒绝：各自没有
 
 ```bash
 uv run repo-wiki compare \
-  --target /private/tmp/repowiki-matrix.En8OoE/repo-agent/.repo-agent-eval/real-20261204-r1 \
+  --target /private/tmp/repowiki-matrix.En8OoE/repo-agent/.repo-agent-eval/runs/real-20261204-r1 \
   --baseline /private/tmp/repowiki-matrix.En8OoE/repo-agent/.qoder/repowiki/zh \
   --output .repo-agent-eval/matrix-20261204/repo-agent/comparison \
   --format both
 
 uv run repo-wiki compare \
-  --target /private/tmp/repowiki-matrix.En8OoE/ai-testing/.repo-agent-eval/real-20261204-r1 \
+  --target /private/tmp/repowiki-matrix.En8OoE/ai-testing/.repo-agent-eval/runs/real-20261204-r1 \
   --baseline /private/tmp/repowiki-matrix.En8OoE/ai-testing/.qoder/repowiki/zh \
   --output .repo-agent-eval/matrix-20261204/ai-testing/comparison \
   --format both
@@ -105,11 +105,43 @@ repo-wiki config --ci
 repo-wiki init
 repo-wiki index
 repo-wiki generate --profile qoder-like --output .repo-agent-eval --run-id <new-run-id>
-repo-wiki verify --profile qoder-like --ci --output .repo-agent-eval --run <new-run-id>
+repo-wiki verify --profile qoder-like --ci --output .repo-agent-eval/runs/<new-run-id>
 repo-wiki release-publish --output .repo-agent-eval --run <new-run-id>
 ```
 
 新 run 必须单列报告并重新裁定；不得用旧 R1 manifest、strict 或 compare 结果为新 run 背书。
+
+## R2 两仓正式重放（仍为 NO-GO）
+
+R2 使用两个隔离副本的精确候选
+`/tmp/repowiki-matrix.En8OoE/{repo-agent,ai-testing}/.repo-agent-eval/runs/real-20261204-r2`
+与各自只读的 canonical `.qoder/repowiki/zh` 基线。执行前已保存候选原 strict 报告 SHA-256；
+重放只运行 `verify`、`compare`、`cost-estimate` 和 `release-publish`，没有生成或改写页面。
+
+生成与验证必须分开归属：repo-agent 候选由生成提交
+`0d6533fafdd8e0cb8b51b4dd00df4de4bb4803b2` 产生，ai-testing 候选由
+`096d5771959b5346e00394f3a4a1614bb2ccb692` 产生；严格验证和 compare 使用验证器提交
+`c51febe`（包含 `b08989b` 的引用解析修复）。这不是把后续验证器结果倒灌为生成已通过的证据。
+
+| 仓库 | 页数 / 实际 token / 行数中位数 | claim 覆盖率 | verify / compare / cost / release | HARD 原因数 | 发布结果 |
+| --- | --- | --- | --- | --- | --- |
+| repo-agent | 83 / 418,954 / 226 | 1,952 / 2,204（88.57%） | 1 / 1 / 0 / 2 | 9 | 未发布：`RELEASE_HALLUCINATION_RISK_HIGH` |
+| ai-testing | 77 / 403,736 / 236 | 2,004 / 2,235（89.66%） | 1 / 1 / 0 / 2 | 10 | 未发布：`RELEASE_HALLUCINATION_RISK_HIGH` |
+
+两份 compare 都验证 canonical baseline 未被修改，但状态仍为 `NOT_READY`，理由为 strict 未通过、
+compare 未就绪及缺少人工评审。repo-agent 的 9 个 HARD 代码为
+`QODER_PAGE_QUALITY_STATE_DEGRADED`、`QODER_UNRESOLVED_FACT_CONFLICT`、
+`QODER_CITATION_INVALID`、`QODER_CITATION_FACT_COVERAGE_LOW`、`QODER_CITATION_MISSING`、
+`QODER_FILE_REF_BROKEN`、`QODER_IA_PATH_COLLISION`、`QODER_PAGE_DUMP`、
+`QODER_PROSE_TOO_LOW`；ai-testing 另以 `QODER_CITATION_RELEVANCE_MISMATCH` 和
+`QODER_API_AGGREGATION_LOW` 替代前者的 citation-missing 项。两仓均有一个 fallback/degraded 页面，
+且未解决事实冲突分别为 300 与 344 条。
+
+可移植的字段级汇总位于
+`.trellis/tasks/11-22-multi-repo-acceptance/matrix-r2.json`；隔离副本内保留的命令 stdout/stderr、
+compare JSON/Markdown 与重放前哈希位于
+`/tmp/repowiki-matrix.En8OoE/r2-acceptance/`。R1 的整体 **NO-GO** 裁定保持不变，R2 也没有为
+repo-agent dogfood 或 ai-testing 建立 READY release。
 
 ## Stop condition
 
