@@ -86,12 +86,12 @@ def _service(tmp_path: Path) -> RepoWikiService:
 
 
 def _page(category=WikiTaxonomyCategory.CORE_SERVICES, **kwargs) -> WikiPagePlan:
-    defaults = dict(
-        page_id="billing-service",
-        title="Billing Service",
-        category=category,
-        output_path="docs/pages/services/billing-service.md",
-    )
+    defaults = {
+        "page_id": "billing-service",
+        "title": "Billing Service",
+        "category": category,
+        "output_path": "docs/pages/services/billing-service.md",
+    }
     defaults.update(kwargs)
     return WikiPagePlan(**defaults)
 

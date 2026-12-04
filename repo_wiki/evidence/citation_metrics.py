@@ -153,8 +153,10 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
             normalized = normalized[len("source:") :].strip()
         match = _PLAIN_REF_RE.match(normalized)
         if match:
-            path, start, end = match.groups()
-            add_target(raw, path, int(start), int(end) if end else int(start))
+            path, start_text, end_text = match.groups()
+            start = int(start_text)
+            end = int(end_text) if end_text else start
+            add_target(raw, path, start, end)
         elif normalized and not normalized.startswith("#"):
             add_target(raw, normalized, None, None)
 
