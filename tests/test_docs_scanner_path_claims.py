@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from repo_wiki.scanner import docs_scanner as ds
+from repo_wiki.scanner.conflict_resolver import resolve_source_docs_conflicts
 from repo_wiki.scanner.docs_scanner import (
     _extract_claims,
     scan_repository_docs_inventory,
@@ -52,13 +53,18 @@ def test_short_source_path_still_extracts() -> None:
     assert ds._is_plausible_rel_path("src/flask/app.py")
 
 
-def test_extract_claims_skips_relative_docs_and_non_file_source_examples() -> None:
+def test_extract_claims_accepts_nonstandard_module_roots_and_skips_examples() -> None:
     text = """Keep `src/legacy/service.py` as a source claim.
-Ignore `docs/old-guide.md`, `src/legacy`, `config.py`, and
+Also keep `services/orders/handler.go` and `packages/ui/index.ts`.
+Ignore `src/legacy`, `config.py`, and
 `src/main/java/com/example/demo/App.java`.
 """
     _names, path_like = _extract_claims(text)
-    assert path_like == {"src/legacy/service.py"}
+    assert path_like == {
+        "src/legacy/service.py",
+        "services/orders/handler.go",
+        "packages/ui/index.ts",
+    }
 
 
 def test_extract_claims_ignores_fenced_example_paths_but_keeps_inline_reference() -> None:
@@ -76,6 +82,85 @@ docs/fictional/guide.md
     assert "src/legacy/service.py" in path_like
     assert "src/example/project" not in path_like
     assert "docs/fictional/guide.md" not in path_like
+
+
+def test_markdown_link_targets_exclude_runtime_artifacts_but_keep_broken_docs_and_source() -> None:
+    targets = ds._extract_markdown_link_targets(
+        "\n".join(
+            [
+                "[broken document](missing.md)",
+                "[broken service](services/orders/missing.py)",
+                "[process state](.repo-wiki/state.sqlite3)",
+                "[run checkpoint](checkpoints/latest.json)",
+                "[metadata](meta/source-inventory.json)",
+                "[schema](repo_agent.source_inventory/1.0)",
+            ]
+        )
+    )
+
+    assert targets == {"missing.md", "services/orders/missing.py"}
+
+
+def test_scanner_flags_missing_paths_for_any_existing_project_module_root(tmp_path: Path) -> None:
+    for root in ("services", "packages", "lib", "internal", "extensions", "cmd"):
+        (tmp_path / root / "module").mkdir(parents=True)
+    (tmp_path / "docs" / "nested").mkdir(parents=True)
+    (tmp_path / "docs" / "nested" / "existing.md").write_text("# Existing\n", encoding="utf-8")
+    (tmp_path / "docs" / "guide.md").write_text(
+        "\n".join(
+            [
+                "[existing](nested/existing.md)",
+                "[broken local link](missing.md)",
+                "[broken module link](../services/module/missing.py)",
+                "[run checkpoint](checkpoints/latest.json)",
+                "`checkpoints/inline-state.json`",
+                "`packages/module/missing.ts`",
+                "`lib/module/missing.rb`",
+                "`internal/module/missing.go`",
+                "`extensions/module/missing.ts`",
+                "`cmd/module/missing.go`",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    inventory = scan_repository_docs_inventory(
+        tmp_path, _source_inventory(), incremental=False, persist_cache=False
+    )
+    guide = next(doc for doc in inventory["documents"] if doc["path"] == "docs/guide.md")
+    assert set(guide["stale_references"]) == {
+        "../services/module/missing.py",
+        "cmd/module/missing.go",
+        "extensions/module/missing.ts",
+        "internal/module/missing.go",
+        "lib/module/missing.rb",
+        "missing.md",
+        "packages/module/missing.ts",
+    }
+    report = resolve_source_docs_conflicts(_source_inventory(), inventory)
+    assert report["summary"]["flagged_count"] == 1
+    assert report["flagged_items"][0]["doc_path"] == "docs/guide.md"
+
+
+def test_scanner_resolves_unique_module_relative_source_path(tmp_path: Path) -> None:
+    (tmp_path / "extensions" / "plugin" / "src").mkdir(parents=True)
+    (tmp_path / "extensions" / "plugin" / "src" / "extension.ts").write_text(
+        "export {};\n", encoding="utf-8"
+    )
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "guide.md").write_text(
+        "Module entry: `src/extension.ts`\n", encoding="utf-8"
+    )
+    source = {
+        **_source_inventory(),
+        "files": [{"path": "extensions/plugin/src/extension.ts"}],
+    }
+
+    inventory = scan_repository_docs_inventory(
+        tmp_path, source, incremental=False, persist_cache=False
+    )
+    guide = next(doc for doc in inventory["documents"] if doc["path"] == "docs/guide.md")
+    assert guide["stale_references"] == []
 
 
 def test_scan_with_changelog_excerpt_does_not_raise(tmp_path: Path) -> None:

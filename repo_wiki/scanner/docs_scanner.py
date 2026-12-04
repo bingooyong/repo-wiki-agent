@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from typing import Any
+from urllib.parse import unquote
 
 from repo_wiki.orchestration.release_meta_schema import SCHEMA_VERSION_DOCS_INVENTORY
 
@@ -27,7 +28,7 @@ _DEFAULT_KNOWLEDGE_PLAN_PATH = Path(".repo-wiki/knowledge-plan.yaml")
 _DOC_SUFFIXES = {".md", ".markdown", ".rst", ".adoc", ".asciidoc", ".txt"}
 _CACHE_DIR = ".repo-wiki/cache"
 _CACHE_FILE = "docs_scanner_state.json"
-_CONFLICT_EXTRACTION_VERSION = "same-fact-key-v1"
+_CONFLICT_EXTRACTION_VERSION = "same-fact-key-v2"
 
 
 def _normalize_rel_path(value: str | Path) -> str:
@@ -308,6 +309,27 @@ def _flatten_source_tokens(source_inventory: dict[str, Any]) -> tuple[set[str], 
     return names, paths
 
 
+def _source_file_paths(source_inventory: dict[str, Any]) -> set[str]:
+    """Return normalized source-inventory file paths for module-relative lookup."""
+    return {
+        str(item.get("path")).replace("\\", "/").casefold()
+        for item in source_inventory.get("files", [])
+        if isinstance(item, dict) and isinstance(item.get("path"), str) and item["path"].strip()
+    }
+
+
+def _matches_source_file_reference(reference: str, source_files: set[str]) -> bool:
+    """Resolve an exact or uniquely suffix-matched source path from inventory."""
+    normalized = _local_reference(reference)
+    if normalized is None:
+        return False
+    candidate = normalized.casefold()
+    if candidate in source_files:
+        return True
+    matches = [path for path in source_files if path.endswith(f"/{candidate}")]
+    return len(matches) == 1
+
+
 def _classify_doc_type(rel: str, text: str) -> str:
     r = rel.lower()
     if Path(rel).name.lower().startswith("readme"):
@@ -355,7 +377,28 @@ def _specificity(text: str) -> float:
 
 
 _PLAUSIBLE_REL_PATH = re.compile(r"^[A-Za-z0-9_./\\-]+$")
-_SOURCE_PATH_ROOTS = frozenset({"src", "app", "repo_wiki", "tests"})
+_MARKDOWN_LINK_TARGET_RE = re.compile(r"(?<!!)\[[^\]\n]*\]\(([^)\s]+)(?:\s+[^)]*)?\)")
+_VERSIONED_SCHEMA_REFERENCE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*/v?\d+(?:\.\d+)+$")
+
+# These names describe generated run state, not repository source modules.
+# Artifact workflows validate these destinations independently; they must not
+# become hard source-document conflicts just because a guide formats them as
+# inline code or a Markdown link.
+_RUNTIME_ARTIFACT_DIRS = frozenset(
+    {
+        ".runs",
+        "agent_loop",
+        "cache",
+        "checkpoints",
+        "cycles",
+        "index",
+        "meta",
+        "preflight",
+        "result",
+        "results",
+        "state",
+    }
+)
 
 
 def _is_plausible_rel_path(value: str) -> bool:
@@ -369,29 +412,53 @@ def _is_plausible_rel_path(value: str) -> bool:
     return "/" in value or "\\" in value or "." in value
 
 
-def _repo_path_exists(repo_root: Path, rel: str) -> bool:
-    """exists() for a claim path; OSError (ENAMETOOLONG, EINVAL) is not a file."""
-    if not _is_plausible_rel_path(rel):
-        return False
+def _local_reference(value: str) -> str | None:
+    """Normalize a local Markdown/source reference, rejecting URLs and anchors."""
+    normalized = unquote(value.strip().strip("<>").split("#", 1)[0]).replace("\\", "/")
+    if not normalized or normalized.startswith(("/", "~", "mailto:")):
+        return None
+    if re.match(r"^[a-z][a-z0-9+.-]*://", normalized, flags=re.IGNORECASE):
+        return None
+    return normalized if _is_plausible_rel_path(normalized) else None
+
+
+def _reference_candidates(repo_root: Path, doc_path: Path | None, reference: str) -> list[Path]:
+    """Resolve a local reference from the repo root and its containing document."""
+    normalized = _local_reference(reference)
+    if normalized is None:
+        return []
+    relative = Path(normalized)
+    candidates = [repo_root / relative]
+    if doc_path is not None:
+        candidates.append(doc_path.parent / relative)
+    safe: list[Path] = []
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+            resolved.relative_to(repo_root.resolve())
+        except (OSError, ValueError):
+            continue
+        if resolved not in safe:
+            safe.append(resolved)
+    return safe
+
+
+def _repo_path_exists(repo_root: Path, rel: str, doc_path: Path | None = None) -> bool:
+    """Check root- and document-relative references without escaping the repository."""
     try:
-        return (repo_root / rel).exists()
+        return any(path.exists() for path in _reference_candidates(repo_root, doc_path, rel))
     except OSError:
         return False
 
 
-def _is_source_artifact_path(value: str) -> bool:
-    """Return whether a path can assert a missing repository source artifact.
-
-    Documentation links, directories, endpoints, and unqualified filenames do
-    not establish that a source artifact went stale.  Those are validated by
-    their respective link/contract checks; this scanner only emits hard source
-    conflicts for qualified source-file references.
-    """
-    normalized = value.replace("\\", "/").lstrip("./")
-    parts = [part for part in normalized.split("/") if part]
+def _is_file_reference(value: str) -> bool:
+    """Recognize a concrete multi-segment file reference without root allowlists."""
+    normalized = _local_reference(value)
+    if normalized is None:
+        return False
+    parts = [part for part in normalized.split("/") if part not in {"", ".", ".."}]
     return (
         len(parts) >= 2
-        and parts[0] in _SOURCE_PATH_ROOTS
         and "example" not in {part.casefold() for part in parts}
         and "." in parts[-1]
         and not parts[-1].startswith(".")
@@ -428,17 +495,41 @@ def _extract_claims(text: str) -> tuple[set[str], set[str]]:
     path_like: set[str] = set()
     text = _without_fenced_code(text)
     for m in re.findall(r"`([^`]+)`", text):
-        if _is_plausible_rel_path(m) and _is_source_artifact_path(m):
-            path_like.add(m.lower())
+        if _is_file_reference(m):
+            path_like.add(m)
         for token in re.findall(r"[A-Za-z_][A-Za-z0-9_-]{2,}", m):
             service_like.add(token.lower())
     for token in re.findall(r"\b[A-Za-z_][A-Za-z0-9_-]{2,}\b", text):
         if token.lower().endswith(("service", "api", "model", "router")):
             service_like.add(token.lower())
-    for p in re.findall(r"\b(?:src|app|repo_wiki|tests)/[A-Za-z0-9_./-]+\b", text):
-        if _is_plausible_rel_path(p) and _is_source_artifact_path(p):
-            path_like.add(p.lower())
     return service_like, path_like
+
+
+def _extract_markdown_link_targets(text: str) -> set[str]:
+    """Return local Markdown links, including doc-relative links without extensions."""
+    targets: set[str] = set()
+    for raw in _MARKDOWN_LINK_TARGET_RE.findall(_without_fenced_code(text)):
+        normalized = _local_reference(raw)
+        if normalized is not None and not _is_runtime_artifact_reference(normalized):
+            targets.add(normalized)
+    return targets
+
+
+def _is_runtime_artifact_reference(reference: str) -> bool:
+    """Return whether a local reference names generated process/run state.
+
+    Source-document conflict checks own claims about repository source and normal
+    documentation links. Generated run output is checked by its corresponding
+    artifact workflows instead; treating it as a source claim creates hard
+    release blocks for intentionally ephemeral paths.
+    """
+    normalized = _local_reference(reference)
+    if normalized is None:
+        return False
+    if _VERSIONED_SCHEMA_REFERENCE_RE.fullmatch(normalized):
+        return True
+    parts = tuple(part for part in normalized.split("/") if part not in {"", ".", ".."})
+    return any(part in PROCESS_SCRATCH_DIRS or part in _RUNTIME_ARTIFACT_DIRS for part in parts)
 
 
 INIT_STUB_MARKER = "repo-wiki-init-stub"
@@ -656,6 +747,7 @@ class DocumentationScanner:
         persist_cache: bool = True,
     ) -> dict[str, Any]:
         _names, paths = _flatten_source_tokens(source_inventory)
+        source_files = _source_file_paths(source_inventory)
         source_facts = {
             str(item.get("fact_key")): str(item.get("value"))
             for item in source_inventory.get("configuration_facts", [])
@@ -714,12 +806,20 @@ class DocumentationScanner:
                 authority_score_overridden = True
             else:
                 _claim_names, claim_paths = _extract_claims(text)
+                claim_paths.update(_extract_markdown_link_targets(text))
+                claim_paths = {
+                    path for path in claim_paths if not _is_runtime_artifact_reference(path)
+                }
 
             stale_refs = sorted(
                 [
                     p
                     for p in claim_paths
-                    if p not in paths and not _repo_path_exists(self.repo_root, p)
+                    if (
+                        p.casefold() not in paths
+                        and not _matches_source_file_reference(p, source_files)
+                        and not _repo_path_exists(self.repo_root, p, doc)
+                    )
                 ]
             )
             # A bare term such as ``UserService`` or ``API`` is not a competing
