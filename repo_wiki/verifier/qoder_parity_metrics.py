@@ -1040,7 +1040,11 @@ class ParityMetricExtractor:
 
     def _measure_citation_granularity(self) -> list[MetricResult]:
         """Measure granularity coverages via the shared citation_stats source (D1/D6)."""
-        from repo_wiki.evidence.citation_metrics import citation_stats, page_is_covered
+        from repo_wiki.evidence.citation_metrics import (
+            citation_stats,
+            granularity_coverages,
+            page_is_covered,
+        )
 
         names = (
             ("link_form_coverage", "link_form"),
@@ -1053,19 +1057,31 @@ class ParityMetricExtractor:
 
         md_files = list(content_dir.rglob("*.md"))
         covered = {key: 0 for _, key in names}
+        per_page = []
         for f in md_files:
             try:
                 content = f.read_text(encoding="utf-8")
             except Exception:
                 continue
-            flags = page_is_covered(citation_stats(content))
+            stats = citation_stats(content)
+            per_page.append(stats)
+            flags = page_is_covered(stats)
             for _, key in names:
                 if flags[key]:
                     covered[key] += 1
 
         results: list[MetricResult] = []
+        coverages = granularity_coverages(per_page)
+        section_count = sum(stats["eligible_section_count"] for stats in per_page)
         for name, key in names:
             score = covered[key] / len(md_files) if md_files else 0.0
+            details = {"covered_pages": covered[key], "total_pages": len(md_files)}
+            if key == "section_source" and section_count:
+                score = coverages[name]
+                details = {
+                    "covered_sections": sum(stats["sourced_section_count"] for stats in per_page),
+                    "total_sections": section_count,
+                }
             defn = PARITY_METRICS[name]
             results.append(
                 MetricResult(
@@ -1076,10 +1092,8 @@ class ParityMetricExtractor:
                     threshold=defn.threshold,
                     severity=defn.severity,
                     category=defn.category,
-                    details={"covered_pages": covered[key], "total_pages": len(md_files)},
-                    gaps=[]
-                    if score >= defn.threshold
-                    else [f"Only {covered[key]}/{len(md_files)} pages covered for {name}"],
+                    details=details,
+                    gaps=[] if score >= defn.threshold else [f"{score:.1%} coverage for {name}"],
                 )
             )
         return results

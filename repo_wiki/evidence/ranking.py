@@ -389,9 +389,8 @@ def _infer_service_name_from_page(page: WikiPagePlan) -> str | None:
 def _evidence_roots_for_non_service_page(page: WikiPagePlan) -> list[str]:
     """Derive evidence roots for pages without an inferable service name (design D7).
 
-    Roots come from ``source_requirements.modules`` (module names or paths) and the
-    parent directories of ``source_requirements.files``. Empty roots mean we must not
-    invent ownership: callers fall back to scratch + existence checks only.
+    Module names or paths describe package scope. Explicit file requirements are
+    exact paths. Empty roots mean the plan supplied no ownership scope.
     """
     sr = page.source_requirements
     roots: list[str] = []
@@ -400,35 +399,26 @@ def _evidence_roots_for_non_service_page(page: WikiPagePlan) -> list[str]:
             normalized = str(module).replace("\\", "/").strip("/")
             if normalized:
                 roots.append(normalized)
-        for file_req in sr.files:
-            parent = Path(str(file_req).replace("\\", "/")).parent.as_posix()
-            if parent not in ("", "."):
-                roots.append(parent)
+        roots.extend(str(file_req).replace("\\", "/") for file_req in sr.files if file_req)
     return roots
 
 
 def _within_evidence_roots(file_path: str, roots: list[str]) -> bool:
     """Whether a candidate file lies inside one of the page's evidence roots."""
-    norm = str(file_path).replace("\\", "/").lower()
-    parts = [part for part in norm.split("/") if part]
+    path = Path(file_path)
     for root in roots:
-        r = root.replace("\\", "/").strip("/").lower()
-        if not r:
-            continue
-        if "/" in r:
-            if norm.startswith(r + "/") or ("/" + r + "/") in norm:
-                return True
-        else:
-            if r in parts:
-                return True
-            # A logical "auth-service" can be physically organized as src/auth/service.py.
-            if r.endswith("-service") and r.removesuffix("-service") in parts[:-1]:
-                return True
-            if any(
-                part == r or part.startswith(r + "-") or part.startswith(r + "_")
-                for part in parts[:-1]
-            ):
-                return True
+        scope = Path(root)
+        if scope.parts and (path == scope or (not scope.suffix and path.is_relative_to(scope))):
+            return True
+        if (
+            len(scope.parts) == 1
+            and not scope.suffix
+            and (
+                root in path.parts[:-1]
+                or (root.endswith("-service") and root.removesuffix("-service") in path.parts[:-1])
+            )
+        ):
+            return True
     return False
 
 

@@ -95,32 +95,31 @@ def generate_command(
     ci: bool = typer.Option(False, "--ci", help="Run in CI mode (strict verification)"),
 ) -> None:
     """Generate wiki content using specified eval profile."""
-    from repo_wiki.orchestration.eval_layout import get_eval_profile, reject_unsafe_output_root
+    from repo_wiki.orchestration.eval_layout import (
+        get_eval_profile,
+        override_eval_profile_root,
+        reject_unsafe_output_root,
+    )
 
     # Get the profile
     eval_profile = get_eval_profile(profile)
 
     # Override output root if specified
     if output:
-        from repo_wiki.orchestration.eval_layout import EvalOutputProfile
-
-        output_root = Path(output)
-        # README's ``--output .repo-agent-eval`` names the eval root, while
-        # qoder-like candidates always live under its canonical ``runs`` bucket.
-        # Accept an explicit ``.../runs`` path for scripts that already use it.
-        if profile == "qoder-like" and output_root.name != "runs":
-            output_root /= "runs"
-        eval_profile = EvalOutputProfile(
-            name=profile,
-            root=str(output_root),
-            create_subdirs=eval_profile.create_subdirs,
-            content_subdir=eval_profile.content_subdir,
-        )
+        eval_profile = override_eval_profile_root(eval_profile, output)
         # Validate unsafe output roots
         reject_unsafe_output_root(output)
 
-    _run_with_service("generate", config, eval_profile=eval_profile, run_id=run_id)
+    generated = _run_with_service("generate", config, eval_profile=eval_profile, run_id=run_id)
     if ci:
+        if eval_profile.content_subdir:
+            verify_command(
+                profile=profile,
+                output=str(Path(generated["manifest_path"]).parent),
+                ci=True,
+                config=config,
+            )
+            return
         cfg = load_config(config)
         service = RepoWikiService(cfg)
         result = service.verify(ci=True)
@@ -165,18 +164,12 @@ def improve_command(
         raise typer.BadParameter("improve currently supports --profile qoder-like only")
 
     from repo_wiki.orchestration.eval_layout import (
-        EvalOutputProfile,
         get_eval_profile,
+        override_eval_profile_root,
         reject_unsafe_output_root,
     )
 
-    eval_profile = get_eval_profile(profile)
-    eval_profile = EvalOutputProfile(
-        name=profile,
-        root=output,
-        create_subdirs=eval_profile.create_subdirs,
-        content_subdir=eval_profile.content_subdir,
-    )
+    eval_profile = override_eval_profile_root(get_eval_profile(profile), output)
     reject_unsafe_output_root(output)
 
     env_updates = {
@@ -985,7 +978,7 @@ def _run_with_service(
     config: Path | None,
     eval_profile: Any = None,
     run_id: str | None = None,
-) -> None:
+) -> Any:
     try:
         cfg = load_config(config)
         service = RepoWikiService(cfg)
@@ -995,6 +988,7 @@ def _run_with_service(
             result = getattr(service, action)()
         info(f"{action} completed")
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        return result
     except RepoWikiError as exc:
         error(f"{exc.category.value}: {exc.message}")
         if exc.details:
@@ -1286,6 +1280,8 @@ def _resolve_verify_root(project_root: Path, output: str | None) -> Path:
     if not output:
         return project_root
     raw = Path(output)
+    if not raw.is_absolute() and not raw.exists() and (project_root / raw).exists():
+        raw = project_root / raw
     if raw.exists():
         resolved = raw.resolve()
         if (resolved / "manifest.json").is_file():

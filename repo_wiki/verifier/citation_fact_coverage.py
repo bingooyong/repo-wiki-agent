@@ -5,11 +5,13 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from repo_wiki.evidence.citation_metrics import _outside_fences
 from repo_wiki.evidence.citation_renderer import is_placeholder_citation_ref
 
 CITATION_PATTERN = re.compile(r"<cite>\s*([^<]+?)\s*</cite>|\[cite:\s*([^\]]+?)\]")
-FILE_LINK_PATTERN = re.compile(r"\[[^\]\n]*\]\((file://[^)\n]+)\)")
-CODE_FENCE_PATTERN = re.compile(r"^\s*(```|~~~)")
+FILE_LINK_PATTERN = re.compile(r"\[[^\]\n]*\]\((file://[^)\n]+)\)", re.IGNORECASE)
+CLAIM_LITERAL = re.compile(r"`([^`]+)`|(?<![\w./-])(\d+(?:\.\d+)*(?:%)?)(?![\w./-])", re.ASCII)
+CHINESE_FACT_SIGNAL = re.compile(r"实现|调用|读写|存储|返回|校验|依赖|监听|默认|部署|生成|注册|加载|支持")
 SOURCE_LOOKING_URL_PATTERN = re.compile(
     r"(?:#L\d+|[?&]L\d+=|/blob/|/tree/|raw\.githubusercontent\.com|"
     r"\.(?:py|ts|tsx|js|jsx|java|go|rs|rb|php|cs|cpp|c|h|hpp|yaml|yml|json|toml|md)(?:[#?:/]|$))",
@@ -23,7 +25,7 @@ FACT_SIGNAL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 UNRESOLVED_HEADING_PATTERN = re.compile(
-    r"^#{1,6}\s+.*\b(?:unresolved|unknown|todo|open question|待确认|未确认|未识别|不明确)\b",
+    r"^#{1,6}\s+(?:(?:unresolved|unknown|todo|open question)\b|(?:待确认|未确认|未识别|不明确)(?:[:：\s]|$))",
     re.IGNORECASE,
 )
 TOC_HEADING_PATTERN = re.compile(
@@ -38,6 +40,7 @@ class ClaimUnit:
     page: str
     line: int
     text: str
+    end_line: int | None = None
 
 
 @dataclass(frozen=True)
@@ -52,7 +55,7 @@ def extract_citation_refs_with_lines(markdown: str) -> list[CitationRef]:
     """Return citation refs with 1-based line numbers."""
 
     refs: list[CitationRef] = []
-    for line_no, line in enumerate(markdown.splitlines(), start=1):
+    for line_no, line in enumerate(_outside_fences(markdown.splitlines()), start=1):
         seen: set[str] = set()
         for match in CITATION_PATTERN.finditer(line):
             raw = match.group(1) or match.group(2) or ""
@@ -69,7 +72,7 @@ def extract_citation_refs_with_lines(markdown: str) -> list[CitationRef]:
     return refs
 
 
-def extract_claim_units(markdown: str, *, page: str = "") -> list[ClaimUnit]:
+def extract_claim_units(markdown: str, *, page: str = "", check_chinese: bool = False) -> list[ClaimUnit]:
     """Extract deterministic evidence-required claim units from markdown.
 
     Units are prose/list sentences or blocks outside headings, code fences, tables, citation-only
@@ -79,7 +82,6 @@ def extract_claim_units(markdown: str, *, page: str = "") -> list[ClaimUnit]:
     """
 
     units: list[ClaimUnit] = []
-    in_code = False
     in_unresolved = False
     in_toc = False
     paragraph: list[str] = []
@@ -92,31 +94,20 @@ def extract_claim_units(markdown: str, *, page: str = "") -> list[ClaimUnit]:
         text = " ".join(part.strip() for part in paragraph if part.strip()).strip()
         text = _strip_citations(text)
         for sentence in _split_sentences(text):
-            if _is_evidence_required(sentence):
-                units.append(ClaimUnit(page=page, line=paragraph_start, text=sentence))
+            if _is_evidence_required(sentence, check_chinese):
+                units.append(ClaimUnit(page, paragraph_start, sentence, paragraph_start + len(paragraph) - 1))
         paragraph = []
         paragraph_start = 0
 
-    for line_no, line in enumerate(markdown.splitlines(), start=1):
+    for line_no, line in enumerate(_outside_fences(markdown.splitlines()), start=1):
         stripped = line.strip()
-        if CODE_FENCE_PATTERN.match(stripped):
-            flush()
-            in_code = not in_code
-            continue
-        if in_code:
-            continue
         if stripped.startswith("#"):
             flush()
             in_unresolved = bool(UNRESOLVED_HEADING_PATTERN.match(stripped))
             in_toc = bool(TOC_HEADING_PATTERN.match(stripped))
             continue
-        if in_unresolved:
+        if in_unresolved or in_toc:
             continue
-        if in_toc:
-            if stripped and not stripped.startswith(("-", "*", "+")):
-                in_toc = False
-            else:
-                continue
         if not stripped:
             flush()
             continue
@@ -130,14 +121,14 @@ def extract_claim_units(markdown: str, *, page: str = "") -> list[ClaimUnit]:
             flush()
             item = stripped[2:].strip()
             item = _strip_citations(item)
-            if _is_evidence_required(item):
+            if _is_evidence_required(item, check_chinese):
                 units.append(ClaimUnit(page=page, line=line_no, text=item))
             continue
         if re.match(r"^\d+[.)]\s+", stripped):
             flush()
             item = re.sub(r"^\d+[.)]\s+", "", stripped)
             item = _strip_citations(item)
-            if _is_evidence_required(item):
+            if _is_evidence_required(item, check_chinese):
                 units.append(ClaimUnit(page=page, line=line_no, text=item))
             continue
         if not paragraph:
@@ -148,21 +139,25 @@ def extract_claim_units(markdown: str, *, page: str = "") -> list[ClaimUnit]:
 
 
 def build_claim_coverage(
-    markdown: str, *, page: str, valid_repo_citation_lines: set[int]
+    markdown: str, *, page: str, valid_repo_citation_lines: set[int], cited_source_lines: dict[int, list[str]] | None = None
 ) -> dict[str, object]:
     """Compute deterministic claim coverage for a page.
 
-    A claim unit is covered when a valid repository citation appears on the same line, the previous
-    line, or the next line. The adjacency rule supports the generator's common pattern of placing a
-    citation immediately after the factual paragraph while keeping coverage auditable.
+    Accept inline citations and a citation-only line immediately after the claim.
+    Where source excerpts are supplied, concrete literals must occur in those excerpts.
     """
 
-    claims = extract_claim_units(markdown, page=page)
+    claims = extract_claim_units(markdown, page=page, check_chinese=cited_source_lines is not None)
+    lines = markdown.splitlines()
     covered = 0
     uncovered: list[dict[str, object]] = []
     for claim in claims:
-        citation_window = {claim.line - 1, claim.line, claim.line + 1}
-        if citation_window & valid_repo_citation_lines:
+        end = claim.end_line or claim.line
+        citation_window = set(range(claim.line, end + 1))
+        if end < len(lines) and lines[end].lstrip().startswith(("<cite>", "[cite:")) and _is_citation_only(lines[end]):
+            citation_window.add(end + 1)
+        matches = citation_window & valid_repo_citation_lines
+        if matches and (cited_source_lines is None or _literals_supported(claim.text, matches, cited_source_lines)):
             covered += 1
         else:
             uncovered.append({"page": claim.page, "line": claim.line, "text": claim.text[:180]})
@@ -188,22 +183,35 @@ def is_external_url(value: str) -> bool:
 
 
 def _strip_citations(text: str) -> str:
-    return CITATION_PATTERN.sub("", text).strip()
+    return FILE_LINK_PATTERN.sub("", CITATION_PATTERN.sub("", text)).strip()
 
 
 def _is_citation_only(text: str) -> bool:
-    return not _strip_citations(text)
+    return not _strip_citations(text).strip("-+* ")
 
 
-def _is_evidence_required(text: str) -> bool:
+def _literals_supported(claim: str, matches: set[int], cited_sources: dict[int, list[str]]) -> bool:
+    source = "\n".join(excerpt for line in sorted(matches) for excerpt in cited_sources.get(line, []))
+    literals = {code or number for code, number in CLAIM_LITERAL.findall(claim)}
+    for method, route in re.findall(r"\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+(/[^\s,，。;；`]+)", claim):
+        literals.update((method, route))
+    if literals:
+        return all(re.search(r"(?<![\w./-])" + re.escape(literal) + r"(?![\w./-])", source, re.ASCII) for literal in literals)
+    identifiers = re.findall(r"\b(?:[a-zA-Z]\w*_\w+|[A-Z][a-z]+[A-Z]\w*)\b", claim, re.ASCII)
+    if any(re.search(r"\b" + re.escape(symbol) + r"\b", source, re.ASCII) for symbol in identifiers):
+        return True
+    return any(phrase[offset : offset + 6] in source for phrase in re.findall(r"[\u4e00-\u9fff]{6,}", claim) for offset in range(len(phrase) - 5))
+
+
+def _is_evidence_required(text: str, check_chinese: bool = False) -> bool:
     stripped = text.strip()
-    if len(stripped) < 20:
-        return False
     if stripped.startswith(("[", "![]")):
         return False
-    return bool(FACT_SIGNAL_PATTERN.search(stripped))
+    if len(stripped) < 20:
+        return check_chinese and bool(CLAIM_LITERAL.search(stripped))
+    return bool(FACT_SIGNAL_PATTERN.search(stripped) or (check_chinese and CHINESE_FACT_SIGNAL.search(stripped)))
 
 
 def _split_sentences(text: str) -> list[str]:
-    parts = re.split(r"(?<=[。.!?])\s+", text)
+    parts = re.split(r"(?<=[。！？])\s*|(?<=[.!?])\s+", text)
     return [part.strip() for part in parts if part.strip()]

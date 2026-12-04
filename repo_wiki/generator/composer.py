@@ -94,7 +94,7 @@ class _SourceExcerpt:
 
 def _source_excerpts(binding: PageEvidenceBinding | None) -> dict[str, _SourceExcerpt]:
     """Present whole lines of the ranked, sanitized binding. Never reopen raw source."""
-    excerpts = {}
+    excerpts: dict[str, _SourceExcerpt] = {}
     seen = set()
     for candidate in binding.candidates[:8] if binding else ():
         span = candidate.span

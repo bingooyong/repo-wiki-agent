@@ -129,6 +129,40 @@ def is_placeholder_citation_ref(raw: str) -> bool:
     return value.lower() == _PLACEHOLDER_CITE_BODY
 
 
+def repository_citation_range(
+    raw: str, workspace_root: str | Path | None = None
+) -> tuple[str, int, int] | None:
+    """Resolve the inclusive range of an anchored repository citation."""
+    value = normalize_citation_ref(raw, workspace_root).removeprefix("source:").strip()
+    match = re.fullmatch(r"([^:\r\n]+):(\d+)(?:-(\d+))?(?:\s*\([^)]*\))?", value)
+    if not match:
+        return None
+    path, start, end = match.groups()
+    return Path(path).as_posix(), int(start), int(end or start)
+
+
+def citation_in_evidence(
+    raw: str, spans: list[dict[str, object]], workspace_root: str | Path | None = None
+) -> bool:
+    """Return whether a repository citation is fully contained in one evidence span."""
+    location = repository_citation_range(raw, workspace_root)
+    if location:
+        path, start, end = location
+        if not 1 <= start <= end:
+            return False
+    elif raw.startswith("file://") and "#" not in raw:
+        path, start, end = raw.removeprefix("file://"), None, None
+    else:
+        return False
+    for span in spans:
+        first, last = span.get("line_start"), span.get("line_end")
+        if span.get("path") != path or type(first) is not int or type(last) is not int:
+            continue
+        if 1 <= first <= last and (start is None or (end is not None and first <= start <= end <= last)):
+            return True
+    return False
+
+
 def normalize_citation_markup(text: str, workspace_root: str | Path | None = None) -> str:
     """Rewrite cite blocks/brackets so they do not emit file:/path:/relpath: prefixes."""
 

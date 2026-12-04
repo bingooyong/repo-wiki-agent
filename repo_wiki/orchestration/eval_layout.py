@@ -13,6 +13,7 @@ It MUST NOT overlap with baseline directories like `.repo-wiki`, `docs/`, or `ai
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -160,6 +161,14 @@ EVAL_PROFILES: dict[str, EvalOutputProfile] = {
 def get_eval_profile(name: str) -> EvalOutputProfile:
     """Get an eval profile by name, or return default if not found."""
     return EVAL_PROFILES.get(name, EVAL_PROFILES["default"])
+
+
+def override_eval_profile_root(profile: EvalOutputProfile, output: str) -> EvalOutputProfile:
+    """Keep the CLI output root separate from the qoder-like runs directory."""
+    root = Path(output)
+    if profile.name == "qoder-like" and root.name != "runs":
+        root /= "runs"
+    return EvalOutputProfile.model_validate({**profile.model_dump(), "root": str(root)})
 
 
 def register_eval_profile(profile: EvalOutputProfile) -> None:
@@ -484,7 +493,7 @@ def generate_manifest(
 
     actual_zh = Path(output_dir) / "repowiki" / "zh"
     canonical_zh = Path(target_repo) / ".repo-agent-eval" / "runs" / run_id / "repowiki" / "zh"
-    candidate_repowiki_zh_root = actual_zh if actual_zh.exists() else canonical_zh
+    candidate_repowiki_zh_root = actual_zh if profile.content_subdir else canonical_zh
     candidate_content_root = candidate_repowiki_zh_root / "content"
     candidate_meta_root = candidate_repowiki_zh_root / "meta"
 
@@ -670,20 +679,44 @@ def resolve_revision_with_fallback(path: Path | str) -> tuple[str, str]:
     return compute_revision_fallback(path), "hash-fallback"
 
 
-def is_git_dirty(repo_path: Path | str) -> bool:
-    """Return True when the repository has uncommitted changes or untracked files."""
+def is_git_dirty(repo_path: Path | str, *, isolated_output: Path | None = None) -> bool:
+    """Include all tracked changes and untracked files outside the isolated runs bucket."""
     try:
-        result = subprocess.run(
-            ["git", "status", "--porcelain"],
+        git_root = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
             cwd=str(repo_path),
             capture_output=True,
             text=True,
             timeout=5,
         )
-        if result.returncode == 0:
-            return bool(result.stdout.strip())
-    except Exception:
-        pass
+        if git_root.returncode != 0:
+            return False
+        root = Path(git_root.stdout.rstrip("\n")).resolve()
+        excluded = [root / ".repo-agent-eval"]
+        if isolated_output is not None:
+            output = isolated_output.resolve()
+            if output.name == "runs":
+                output = output.parent
+            if output != root and output.is_relative_to(root):
+                excluded.append(output)
+        result = subprocess.run(
+            ["git", "status", "--porcelain", "-z", "--untracked-files=all"],
+            cwd=root,
+            capture_output=True,
+            timeout=5,
+        )
+        if result.returncode != 0:
+            return True
+        for entry in result.stdout.split(b"\0"):
+            if not entry:
+                continue
+            if not entry.startswith(b"?? "):
+                return True
+            path = root / os.fsdecode(entry[3:])
+            if not any(path.is_relative_to(directory) for directory in excluded):
+                return True
+    except (OSError, subprocess.TimeoutExpired):
+        return is_git_repository(repo_path)
     return False
 
 

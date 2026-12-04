@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
 from repo_wiki.evidence.citation_renderer import (
+    citation_in_evidence,
     is_placeholder_citation_ref,
     normalize_citation_ref,
 )
@@ -58,6 +58,7 @@ class QoderLikeSeverityThreshold(SeverityThreshold):
         "QODER_UNRESOLVED_FACT_CONFLICT",
         "QODER_CRITICAL_FALSE_FACT",
         "QODER_CITATION_INVALID",
+        "QODER_CITATION_EVIDENCE_SCOPE",
         "QODER_CITATION_SCRATCH_SOURCE",
         "QODER_CITATION_GRANULARITY_LOW",
         "QODER_CITATION_FACT_COVERAGE_LOW",
@@ -154,6 +155,7 @@ class QoderLikeVerifierService(VerifierService):
             self._check_qoder_unresolved_fact_conflicts(),
             self._check_qoder_critical_false_facts(),
             self._check_qoder_citation_targets(),
+            self._check_qoder_citation_evidence_scope(),
             self._check_qoder_claim_citation_coverage(),
             self._check_qoder_owner_inventory_coverage(),
             self._check_qoder_content_presence(),
@@ -702,8 +704,8 @@ class QoderLikeVerifierService(VerifierService):
     def _check_qoder_citation_granularity(self) -> CheckResult:
         """HARD granularity gate (design D5): link form, #L anchors, section/diagram sources.
 
-        Presence-only checks cannot represent citation quality; this gate measures
-        page-level coverage via the shared ``citation_stats`` source of truth.
+        Measure provenance coverage by section and diagram, with page-level link
+        and anchor metrics.
         Thresholds live in ``qoder_like.citation_granularity`` profile config.
         """
         from repo_wiki.evidence.citation_metrics import citation_stats, granularity_coverages
@@ -715,17 +717,24 @@ class QoderLikeVerifierService(VerifierService):
             return self._skip_check("citation-granularity", "content-only fixture mode")
 
         source_root = self._source_root_for_citations()
+        versioned, entries = self._declared_citation_evidence()
         per_page: list[dict[str, Any]] = []
+        label_violations: list[dict[str, Any]] = []
         for page in content_dir.rglob("*.md"):
             try:
                 text = page.read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            if len(text.strip()) < 100:
-                continue
-            per_page.append(citation_stats(text, source_root))
+            relative = page.relative_to(content_dir).as_posix()
+            spans = entries.get(relative, {}).get("evidence_spans")
+            if not isinstance(spans, list) or not all(isinstance(span, dict) for span in spans):
+                spans = [] if versioned else None
+            stats = citation_stats(text, source_root, evidence_spans=spans)
+            per_page.append(stats)
+            if stats["noncanonical_source_labels"]:
+                label_violations.append({"page": relative, "labels": stats["noncanonical_source_labels"]})
         if not per_page:
-            return self._skip_check("citation-granularity", "No substantial markdown pages")
+            return self._skip_check("citation-granularity", "No Markdown pages")
 
         coverages = granularity_coverages(per_page)
         thresholds = self._granularity_thresholds()
@@ -744,7 +753,21 @@ class QoderLikeVerifierService(VerifierService):
             "pages": len(per_page),
             "coverages": {name: round(value, 4) for name, value in coverages.items()},
             "thresholds": requirements,
+            "sections": sum(stats["eligible_section_count"] for stats in per_page),
+            "sourced_sections": sum(stats["sourced_section_count"] for stats in per_page),
+            "diagrams": sum(stats["mermaid_block_count"] for stats in per_page),
+            "sourced_diagrams": sum(stats["sourced_diagram_count"] for stats in per_page),
+            "diagrams_missing_source_block": sum(stats["diagram_source_missing_count"] for stats in per_page),
         }
+        if label_violations or details["diagrams_missing_source_block"]:
+            return CheckResult(
+                name="qoder-citation-granularity",
+                status="FAIL",
+                message="Each diagram needs a source block and source labels must be canonical",
+                details={**details, "label_violations": label_violations[:30], "below_threshold": below},
+                reason_code="QODER_CITATION_GRANULARITY_LOW",
+                gate_type=GateType.HARD,
+            )
         if below:
             return CheckResult(
                 name="qoder-citation-granularity",
@@ -759,6 +782,62 @@ class QoderLikeVerifierService(VerifierService):
             status="PASS",
             message="Citation granularity coverage meets thresholds",
             details=details,
+            gate_type=GateType.HARD,
+        )
+
+    def _declared_citation_evidence(self) -> tuple[bool, dict[str, dict[str, Any]]]:
+        payload = self._load_manifest_payload(self.root) or {}
+        metadata = payload.get("metadata")
+        versioned = isinstance(metadata, dict) and "citation_provenance_version" in metadata
+        registry = payload.get("page_registry")
+        entries = {
+            entry["path"]: entry
+            for entry in registry
+            if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+        } if isinstance(registry, list) else {}
+        return versioned, entries
+
+    def _check_qoder_citation_evidence_scope(self) -> CheckResult:
+        from repo_wiki.evidence.ranking import _within_evidence_roots
+        from repo_wiki.verifier.citation_fact_coverage import (
+            extract_citation_refs_with_lines,
+            is_external_url,
+        )
+
+        content_dir = self._find_content_dir()
+        versioned, entries = self._declared_citation_evidence()
+        if not content_dir or not (versioned or any("evidence_roots" in entry or "evidence_spans" in entry for entry in entries.values())):
+            return self._skip_check("citation-evidence-scope", "No page evidence declarations")
+        source_root = self._source_root_for_citations()
+        invalid: list[dict[str, Any]] = []
+        for page in sorted(content_dir.rglob("*.md")):
+            rel = page.relative_to(content_dir).as_posix()
+            entry = entries.get(rel, {})
+            roots, spans = entry.get("evidence_roots", []), entry.get("evidence_spans")
+            if not isinstance(roots, list) or not all(isinstance(root, str) for root in roots):
+                invalid.append({"page": rel, "problem": "invalid evidence_roots"})
+                continue
+            if (versioned or spans is not None) and (not isinstance(spans, list) or not all(isinstance(span, dict) for span in spans)):
+                invalid.append({"page": rel, "problem": "missing or invalid evidence_spans"})
+                continue
+            try:
+                text = page.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                invalid.append({"page": rel, "problem": "page unreadable"})
+                continue
+            for ref in extract_citation_refs_with_lines(text):
+                if is_external_url(ref.raw):
+                    continue
+                normalized = normalize_citation_ref(ref.raw, source_root).removeprefix("source:")
+                path = normalized.split(":", 1)[0].strip()
+                if (roots and not _within_evidence_roots(path, roots)) or (spans is not None and not citation_in_evidence(ref.raw, spans, source_root)):
+                    invalid.append({"page": rel, "line": ref.line, "citation": ref.raw})
+        return CheckResult(
+            name="qoder-citation-evidence-scope",
+            status="FAIL" if invalid else "PASS",
+            message=f"{len(invalid)} citation evidence-scope violations" if invalid else "Citations respect declared page evidence",
+            details={"invalid": invalid[:30], "invalid_count": len(invalid)},
+            reason_code="QODER_CITATION_EVIDENCE_SCOPE" if invalid else "",
             gate_type=GateType.HARD,
         )
 
@@ -1266,7 +1345,7 @@ class QoderLikeVerifierService(VerifierService):
                 reason_code="QODER_MANIFEST_PATH_INVALID",
                 gate_type=GateType.HARD,
             )
-        if not run_id:
+        if not isinstance(run_id, str) or not run_id:
             return CheckResult(
                 name="qoder-manifest-readiness",
                 status="FAIL",
@@ -1275,9 +1354,43 @@ class QoderLikeVerifierService(VerifierService):
                 reason_code="QODER_MANIFEST_PATH_INVALID",
                 gate_type=GateType.HARD,
             )
-        normalized = repowiki_zh_root.replace("\\", "/")
-        expected_suffix = f"/.repo-agent-eval/runs/{run_id}/repowiki/zh"
-        if expected_suffix not in normalized:
+        manifest_dir = self._manifest_root()
+        declared_run = payload.get("eval_root")
+        published = manifest_dir.parts[-2:] == ("repowiki", "zh")
+        try:
+            candidate = (manifest_dir / repowiki_zh_root).resolve()
+            run_dir = (
+                (manifest_dir / declared_run).resolve() if isinstance(declared_run, str) else None
+            )
+        except (OSError, RuntimeError, ValueError):
+            candidate = None
+            run_dir = None
+        if published:
+            valid_candidate = candidate == manifest_dir or (
+                run_dir is not None
+                and run_dir.name == run_id
+                and candidate == run_dir / "repowiki" / "zh"
+            )
+        elif (
+            declared_run is not None
+            or manifest_dir.name == run_id
+            or manifest_dir.parent.name == "runs"
+        ):
+            valid_candidate = (
+                manifest_dir.name == run_id
+                and candidate == manifest_dir / "repowiki" / "zh"
+                and (declared_run is None or run_dir == manifest_dir)
+            )
+        else:
+            # Older standalone manifests use the canonical suffix without an eval_root.
+            valid_candidate = candidate is not None and candidate.parts[-5:] == (
+                ".repo-agent-eval",
+                "runs",
+                run_id,
+                "repowiki",
+                "zh",
+            )
+        if candidate is None or not valid_candidate:
             return CheckResult(
                 name="qoder-manifest-readiness",
                 status="FAIL",
@@ -1305,6 +1418,21 @@ class QoderLikeVerifierService(VerifierService):
                 message="Missing candidate_meta_root",
                 details={},
                 reason_code="QODER_META_ROOT_MISSING",
+                gate_type=GateType.HARD,
+            )
+
+        try:
+            content_candidate: Path | None = (manifest_dir / content_root).resolve()
+            meta_candidate: Path | None = (manifest_dir / meta_root).resolve()
+        except (OSError, RuntimeError, ValueError):
+            content_candidate = meta_candidate = None
+        if content_candidate != candidate / "content" or meta_candidate != candidate / "meta":
+            return CheckResult(
+                name="qoder-manifest-readiness",
+                status="FAIL",
+                message="Manifest content or metadata root is outside the candidate layout",
+                details={"content_root": content_root, "meta_root": meta_root},
+                reason_code="QODER_MANIFEST_PATH_INVALID",
                 gate_type=GateType.HARD,
             )
 
@@ -1358,10 +1486,7 @@ class QoderLikeVerifierService(VerifierService):
         from repo_wiki.knowledge_cards import validate_knowledge_cards
         from repo_wiki.knowledge_cards.exporter import INDEX_PATH
 
-        manifest_dir = next(
-            (p for p in (self.root, *self.root.parents[:5]) if (p / "manifest.json").is_file()),
-            self.root,
-        )
+        manifest_dir = self._manifest_root()
         published = manifest_dir.name == "zh" and manifest_dir.parent.name == "repowiki"
         expected = "../knowledge/zh/_index.yaml" if published else INDEX_PATH
         knowledge_root = (manifest_dir / expected).parent
@@ -1499,7 +1624,21 @@ class QoderLikeVerifierService(VerifierService):
                 gate_type=GateType.HARD,
             )
 
-        page_states = {**quality_states, **registry_states}
+        for path in sorted(quality_paths & registry_paths):
+            if quality_states[path].lower() != registry_states[path].lower():
+                coverage_errors.append(
+                    f"quality-report.json and page-registry.json disagree: {path}"
+                )
+        if coverage_errors:
+            return CheckResult(
+                name="qoder-quality-artifacts",
+                status="FAIL",
+                message="Release candidate quality states disagree",
+                details={"errors": coverage_errors[:20]},
+                reason_code="QODER_PAGE_QUALITY_STATE_MISSING",
+                gate_type=GateType.HARD,
+            )
+        page_states = quality_states
         bad_states = {
             page: state
             for page, state in page_states.items()
@@ -1635,7 +1774,7 @@ class QoderLikeVerifierService(VerifierService):
                     reason_code="QODER_REQUIRED_INVENTORY_MISSING",
                     gate_type=GateType.HARD,
                 )
-        if not any(
+        if not inventories["validated_source"] and not any(
             inventories[name]
             for name in ("apis", "services", "models", "runtimes", "relationships")
         ):
@@ -1644,7 +1783,9 @@ class QoderLikeVerifierService(VerifierService):
                     name="qoder-critical-false-facts",
                     status="PASS",
                     message="Structured inventories declare no fact-bearing entities",
-                    details={"inventory_types": ["sources", "apis", "services", "models", "runtimes"]},
+                    details={
+                        "inventory_types": ["sources", "apis", "services", "models", "runtimes"]
+                    },
                     gate_type=GateType.HARD,
                 )
             return self._skip_check("critical-false-facts", "No structured inventories")
@@ -1653,12 +1794,16 @@ class QoderLikeVerifierService(VerifierService):
         for page in content_dir.rglob("*.md"):
             text = page.read_text(encoding="utf-8", errors="ignore")
             rel = page.relative_to(content_dir).as_posix()
-            if inventories["apis"]:
+            if inventories["apis"] or inventories["validated_source"]:
                 for method, api_path in re.findall(
                     r"\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+(/[-A-Za-z0-9_./{}:]+)",
                     text,
                 ):
-                    if (method.upper(), api_path) not in inventories["apis"]:
+                    endpoint = (method.upper(), api_path)
+                    if (
+                        endpoint not in inventories["apis"]
+                        and (endpoint[0], api_path.rstrip(":.")) not in inventories["apis"]
+                    ):
                         offenders.append(
                             {
                                 "page": rel,
@@ -1666,11 +1811,11 @@ class QoderLikeVerifierService(VerifierService):
                                 "claim": f"{method.upper()} {api_path}",
                             }
                         )
-            if inventories["services"]:
+            if inventories["services"] or inventories["validated_source"]:
                 for service in self._extract_structured_name_claims(text, "service"):
                     if service not in inventories["services"]:
                         offenders.append({"page": rel, "claim_type": "service", "claim": service})
-            if inventories["models"]:
+            if inventories["models"] or inventories["validated_source"]:
                 for model in self._extract_structured_name_claims(text, "model"):
                     if model not in inventories["models"]:
                         offenders.append({"page": rel, "claim_type": "model", "claim": model})
@@ -1753,6 +1898,10 @@ class QoderLikeVerifierService(VerifierService):
 
     def _check_qoder_claim_citation_coverage(self) -> CheckResult:
         """Hard gate release candidates on claim/fact-level repository citation coverage."""
+        from repo_wiki.evidence.citation_renderer import (
+            citation_in_evidence,
+            repository_citation_range,
+        )
         from repo_wiki.verifier.citation_fact_coverage import (
             build_claim_coverage,
             extract_citation_refs_with_lines,
@@ -1768,16 +1917,35 @@ class QoderLikeVerifierService(VerifierService):
         total = 0
         covered = 0
         uncovered: list[dict[str, object]] = []
+        versioned, entries = self._declared_citation_evidence()
+        source_root = self._source_root_for_citations()
+        source_lines: dict[str, list[str]] = {}
         for page in content_dir.rglob("*.md"):
             text = page.read_text(encoding="utf-8", errors="ignore")
             rel = page.relative_to(content_dir).as_posix()
-            valid_repo_lines = {
-                ref.line
-                for ref in extract_citation_refs_with_lines(text)
-                if not is_external_url(ref.raw) and self._validate_citation_ref(ref.raw) is None
-            }
+            spans = entries.get(rel, {}).get("evidence_spans")
+            require_support = versioned or isinstance(spans, list)
+            excerpts: dict[int, list[str]] = {}
+            for ref in extract_citation_refs_with_lines(text):
+                location = repository_citation_range(ref.raw, source_root)
+                if not location or is_external_url(ref.raw) or self._validate_citation_ref(ref.raw):
+                    continue
+                if require_support and (
+                    not isinstance(spans, list)
+                    or not all(isinstance(span, dict) for span in spans)
+                    or not citation_in_evidence(ref.raw, spans, source_root)
+                ):
+                    continue
+                path, start, end = location
+                if path not in source_lines:
+                    source_path = source_root / path
+                    try:
+                        source_lines[path] = source_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    except OSError:
+                        continue
+                excerpts.setdefault(ref.line, []).append("\n".join(source_lines[path][start - 1 : end]))
             page_coverage = build_claim_coverage(
-                text, page=rel, valid_repo_citation_lines=valid_repo_lines
+                text, page=rel, valid_repo_citation_lines=set(excerpts), cited_source_lines=excerpts if require_support else None
             )
             page_total = page_coverage["total"]
             page_covered = page_coverage["covered"]
@@ -1953,6 +2121,7 @@ class QoderLikeVerifierService(VerifierService):
     ) -> tuple[dict[str, str], list[str]]:
         states: dict[str, str] = {}
         errors: list[str] = []
+        primary = None
         for container_key in containers:
             items = payload.get(container_key)
             if items is None:
@@ -1960,6 +2129,11 @@ class QoderLikeVerifierService(VerifierService):
             if not isinstance(items, list):
                 errors.append(f"{container_key} must be a list")
                 continue
+            if primary is not None:
+                if primary != items:
+                    errors.append(f"{container_key} disagrees with primary page list")
+                continue
+            primary = items
             for index, item in enumerate(items):
                 if not isinstance(item, dict):
                     errors.append(f"{container_key}[{index}] must be an object")
@@ -2049,6 +2223,8 @@ class QoderLikeVerifierService(VerifierService):
         return paths
 
     def _load_structured_inventory_sets(self) -> dict[str, Any]:
+        from repo_wiki.orchestration.release_meta_schema import validate_source_inventory
+
         meta = None
         payload = self._load_manifest_payload(self.root)
         if payload:
@@ -2064,13 +2240,25 @@ class QoderLikeVerifierService(VerifierService):
         runtimes: set[str] = set()
         relationships: set[tuple[str, str, str]] = set()
         declared_categories: set[str] = set()
-        for root in search_roots:
-            for path in root.glob("*.json"):
+        validated_source = False
+        inventory_names = {
+            "source-inventory.json",
+            "api-inventory.json",
+            "data-model-inventory.json",
+            "service-registry.json",
+            "runtime-inventory.json",
+        }
+        modern_manifest = payload is not None and payload.get("version") == "1.2"
+        for root in dict.fromkeys(search_roots):
+            for path in sorted(root.glob("*.json")):
+                if path.name not in inventory_names:
+                    continue
                 data = self._read_json_object(path)
-                if (
-                    path.name == "source-inventory.json"
-                    or data.get("schema_version") == "repo_agent.source_inventory/1.0"
-                ):
+                if path.name == "source-inventory.json":
+                    errors = validate_source_inventory(data)
+                    if not data or (modern_manifest and errors):
+                        continue
+                    validated_source |= not errors
                     sources.add(path.name)
                     # A scanner may correctly report an empty category.  Requiring a
                     # fabricated service/API/model/runtime merely to make READY would
@@ -2091,10 +2279,12 @@ class QoderLikeVerifierService(VerifierService):
                         for key in ("runtime_entrypoints", "entrypoints", "commands")
                     ):
                         declared_categories.add("runtimes")
-                endpoints = data.get("endpoints", [])
-                if not isinstance(endpoints, list):
-                    endpoints = data.get("api_surfaces", [])
-                for item in endpoints if isinstance(endpoints, list) else []:
+                endpoints = [
+                    item
+                    for field in ("api_surfaces", "endpoints")
+                    for item in (data[field] if isinstance(data.get(field), list) else [])
+                ]
+                for item in endpoints:
                     if (
                         isinstance(item, dict)
                         and isinstance(item.get("method"), str)
@@ -2109,19 +2299,21 @@ class QoderLikeVerifierService(VerifierService):
                 services_payload = data.get("services", [])
                 for item in services_payload if isinstance(services_payload, list) else []:
                     if isinstance(item, dict):
-                        for key in ("service_id", "service", "name", "display_name"):
+                        for key in ("service_id", "service", "name", "display_name", "kind"):
                             value = item.get(key)
-                            if isinstance(value, str):
-                                services.add(value)
-                models_payload = data.get("models", [])
-                if not isinstance(models_payload, list):
-                    models_payload = data.get("data_models", [])
-                for item in models_payload if isinstance(models_payload, list) else []:
+                            if isinstance(value, str) and value.strip():
+                                services.add(value.strip())
+                models_payload = [
+                    item
+                    for field in ("data_models", "models")
+                    for item in (data[field] if isinstance(data.get(field), list) else [])
+                ]
+                for item in models_payload:
                     if isinstance(item, dict):
                         for key in ("model_id", "name", "display_name"):
                             value = item.get(key)
-                            if isinstance(value, str):
-                                models.add(value)
+                            if isinstance(value, str) and value.strip():
+                                models.add(value.strip())
                 for key in ("runtime_entrypoints", "entrypoints", "commands"):
                     runtime_payload = data.get(key, [])
                     for item in runtime_payload if isinstance(runtime_payload, list) else []:
@@ -2149,6 +2341,7 @@ class QoderLikeVerifierService(VerifierService):
         return {
             "sources": sources,
             "declared_categories": declared_categories | ({"sources"} if sources else set()),
+            "validated_source": validated_source,
             "apis": apis,
             "endpoint_auth": endpoint_auth,
             "services": services,
@@ -2193,18 +2386,18 @@ class QoderLikeVerifierService(VerifierService):
         """Extract deterministic service/model identifiers from ordinary prose."""
         if kind == "service":
             patterns = (
-                r"\b[Ss]ervice\s+`([^`]+)`",
-                r"\b`([^`]+)`\s+service\b",
-                r"\b[Ss]ervice\s+([a-z][a-z0-9_-]{2,})\b",
-                r"\b([a-z][a-z0-9_-]{2,})\s+service\b",
+                r"\b[Ss]ervice[^\S\n]+`([^`\n]+)`",
+                r"`([^`\n]+)`[^\S\n]+service\b",
+                r"\b[Ss]ervice[^\S\n]+([a-z][a-z0-9_-]{2,})\b",
+                r"\b([a-z][a-z0-9_-]{2,})[^\S\n]+service\b",
             )
-            generic = {"service", "services", "core", "public"}
+            generic = {"service", "services", "core", "public", "the", "layer"}
         else:
             patterns = (
-                r"\b(?:Model|Entity)\s+`([^`]+)`",
-                r"\b`([^`]+)`\s+(?:model|entity)\b",
-                r"\b(?:Model|Entity)\s+([A-Za-z][A-Za-z0-9_-]{2,})\b",
-                r"\b([A-Za-z][A-Za-z0-9_-]{2,})\s+(?:model|entity)\b",
+                r"\b(?:Model|Entity)[^\S\n]+`([^`\n]+)`",
+                r"`([^`\n]+)`[^\S\n]+(?:model|entity)\b",
+                r"\b(?:Model|Entity)[^\S\n]+([A-Za-z][A-Za-z0-9_-]{2,})\b",
+                r"\b([A-Za-z][A-Za-z0-9_-]{2,})[^\S\n]+(?:model|entity)\b",
             )
             generic = {"model", "models", "entity", "entities", "data"}
         claims: set[str] = set()
@@ -2334,12 +2527,18 @@ class QoderLikeVerifierService(VerifierService):
             return False
         if any(part == ".." for part in path.parts):
             return False
-        if any(ch in value for ch in ("\n", "\r", "\0")):
+        if any(ch in value for ch in ("\n", "\r", "\0", "\\")):
             return False
-        return bool(value.strip())
+        root = self._source_root_for_citations().resolve()
+        try:
+            return bool(value.strip()) and (root / path).resolve().is_relative_to(root)
+        except (OSError, RuntimeError):
+            return False
 
     def _check_qoder_stale_commit(self) -> CheckResult:
-        current = self._git_commit(self.root)
+        from repo_wiki.orchestration.eval_layout import get_git_commit_full
+
+        current = get_git_commit_full(self._source_root_for_citations())
         wiki = self._manifest_commit(self.root)
         if not current or not wiki:
             return self._skip_check("stale-commit", "Missing git commit metadata")
@@ -2366,7 +2565,21 @@ class QoderLikeVerifierService(VerifierService):
         In strict mode, a dirty worktree during generation is flagged as
         QODER_DIRTY_WORKTREE since it indicates non-repeatable state.
         """
-        if self._git_dirty(self.root):
+        from repo_wiki.orchestration.eval_layout import is_git_dirty
+
+        payload = self._load_manifest_payload(self.root) or {}
+        manifest_dir = self._manifest_root()
+        excluded = None
+        if manifest_dir.name == payload.get("run_id") and manifest_dir.parent.name in {
+            "runs",
+            ".repo-agent-eval",
+        }:
+            excluded = manifest_dir.parent
+        elif manifest_dir.parts[-2:] == ("repowiki", "zh"):
+            excluded = manifest_dir.parent.parent
+        if payload.get("target_dirty") is True or is_git_dirty(
+            self._source_root_for_citations(), isolated_output=excluded
+        ):
             return CheckResult(
                 name="qoder-dirty-worktree",
                 status="FAIL",
@@ -2383,29 +2596,12 @@ class QoderLikeVerifierService(VerifierService):
             gate_type=GateType.HARD,
         )
 
-    def _git_dirty(self, path: Path) -> bool:
-        """Return True if the repository has uncommitted changes or untracked files."""
-        root = self._find_git_root(path)
-        if root is None:
-            return False
-        try:
-            result = subprocess.run(
-                ["git", "status", "--porcelain"],
-                cwd=str(root),
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-            return bool(result.stdout.strip())
-        except Exception:
-            return False
-
     def _find_content_dir(self) -> Path | None:
         if self.root.exists() and self.root.is_dir() and self.root.name == "content":
             return self.root
         candidates = [
-            self.root / "content",
             self.root / "repowiki" / "zh" / "content",
+            self.root / "content",
             self.root / ".repo-agent-eval" / "content",
             self.root / ".qoder" / "repowiki" / "zh" / "content",
         ]
@@ -2426,34 +2622,19 @@ class QoderLikeVerifierService(VerifierService):
             gate_type=GateType.HARD,
         )
 
-    def _git_commit(self, path: Path) -> str | None:
-        root = self._find_git_root(path)
-        if root is None:
-            return None
-        try:
-            result = subprocess.run(
-                ["git", "rev-parse", "HEAD"],
-                cwd=str(root),
-                capture_output=True,
-                text=True,
-                check=True,
-            )
-        except Exception:
-            return None
-        value = result.stdout.strip()
-        return value or None
-
-    def _find_git_root(self, path: Path) -> Path | None:
-        start = path if path.is_dir() else path.parent
-        for candidate in [start, *start.parents]:
-            if (candidate / ".git").exists():
-                return candidate
-        return None
+    def _manifest_root(self) -> Path:
+        return next(
+            (
+                path
+                for path in (self.root, *self.root.parents[:5])
+                if (path / "manifest.json").is_file()
+            ),
+            self.root,
+        ).resolve()
 
     def _manifest_commit(self, root: Path) -> str | None:
         candidates = [
-            root / "manifest.json",
-            root.parent / "manifest.json",
+            self._manifest_root() / "manifest.json",
             root / "meta.json",
             root / "metadata.json",
         ]

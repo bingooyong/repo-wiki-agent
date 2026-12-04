@@ -28,35 +28,46 @@ _MARKDOWN_LINK_RE = re.compile(r"\[([^\]\n]*)\]\(([^)\n]+)\)")
 # next closing tag, making ordinary page content look like source paths.
 _CITE_BLOCK_RE = re.compile(r"<cite>\s*([^<]+?)\s*</cite>", re.DOTALL)
 _BRACKET_CITE_RE = re.compile(r"\[cite:\s*([^\]]+?)\]")
-_MERMAID_FENCE_RE = re.compile(r"```mermaid\b", re.IGNORECASE)
 _PLAIN_REF_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?(?:\s*\([^)]*\))?$")
 _FILE_URI_RE = re.compile(r"^file://([^#\s]+)(?:#L(\d+)(?:-L(\d+))?)?$", re.IGNORECASE)
 _PENDING_MARKER = "待确认"
 SOURCE_EXEMPT_HEADINGS = {
     "目录", "table of contents", "contents", "toc", "源码引用", "阅读说明",
-    "证据状态", "api 证据状态", "架构图",
+    "证据状态", "api 证据状态", "架构图", "阅读路径",
 }
 
 
 def _outside_fences(lines: list[str]) -> list[str]:
     """Keep Markdown line boundaries while ignoring examples inside fenced code."""
+    return _markdown_structure(lines)[0]
+
+
+def _markdown_structure(lines: list[str]) -> tuple[list[str], list[int]]:
+    """Mask non-Mermaid fences and return zero-based Mermaid fence end lines."""
     masked = []
+    diagram_ends: list[int] = []
     fence = ""
-    for line in lines:
+    mermaid = False
+    for index, line in enumerate(lines):
         stripped = line.lstrip()
         if fence:
             closing = stripped.rstrip()
             if closing.startswith(fence) and not closing.strip(fence[0]):
                 fence = ""
+                if mermaid:
+                    diagram_ends.append(index)
             masked.append("")
             continue
         marker = re.match(r"^(`{3,}|~{3,})", stripped)
         if marker:
             fence = marker.group(1)
-            masked.append(line if stripped[len(fence):].strip().lower() == "mermaid" else "")
+            mermaid = stripped[len(fence) :].strip().casefold() == "mermaid"
+            masked.append(line if mermaid else "")
         else:
             masked.append(line)
-    return masked
+    if fence and mermaid:
+        diagram_ends.append(len(lines))
+    return masked, diagram_ends
 
 
 def _source_label_re(labels: tuple[str, ...]) -> re.Pattern[str]:
@@ -106,7 +117,9 @@ def _is_plain_citation_ref(value: str) -> bool:
     )
 
 
-def _count_source_blocks(lines: list[str], label_re: re.Pattern[str]) -> tuple[int, int]:
+def _count_source_blocks(
+    lines: list[str], label_re: re.Pattern[str], valid_anchors: set[str]
+) -> tuple[int, int]:
     """Return (blocks_with_links, pending_blocks) for a source-label variant set."""
     covered = 0
     pending = 0
@@ -125,20 +138,25 @@ def _count_source_blocks(lines: list[str], label_re: re.Pattern[str]) -> tuple[i
                 continue
             if not stripped.startswith(("-", "*")):
                 break
-            if any(_parse_file_uri(target) for _, target in _MARKDOWN_LINK_RE.findall(stripped)):
+            if any(target.strip() in valid_anchors for _, target in _MARKDOWN_LINK_RE.findall(stripped)):
                 has_link = True
             if _PENDING_MARKER in stripped:
                 has_pending = True
             j += 1
-        if has_link:
-            covered += 1
-        elif has_pending:
+        if has_pending:
             pending += 1
+        elif has_link:
+            covered += 1
         i = j
     return covered, pending
 
 
-def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> dict[str, Any]:
+def citation_stats(
+    markdown: str,
+    workspace_root: str | Path | None = None,
+    *,
+    evidence_spans: list[dict[str, object]] | None = None,
+) -> dict[str, Any]:
     """Measure citation granularity of one Markdown page.
 
     Returns a dict with:
@@ -151,8 +169,11 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
     - ``scratch_targets`` / ``missing_targets`` / ``out_of_bounds_targets``: invalid targets
       (existence/bounds checks run only when ``workspace_root`` is given)
     """
+    from repo_wiki.evidence.citation_renderer import citation_in_evidence
+
     root = Path(workspace_root) if workspace_root is not None else None
-    lines = _outside_fences(markdown.splitlines())
+    raw_lines = markdown.splitlines()
+    lines, diagram_ends = _markdown_structure(raw_lines)
     markdown = "\n".join(lines)
 
     link_form_count = 0
@@ -164,7 +185,6 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
         path = path.replace("\\", "/")
         while path.startswith("./"):
             path = path[2:]
-        path = path.lstrip("/")
         if path:
             targets.setdefault(raw, (path, start, end))
 
@@ -210,32 +230,25 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
         elif normalized and not normalized.startswith("#"):
             add_target(raw, normalized, None, None)
 
-    section_covered, section_pending = _count_source_blocks(lines, _SECTION_LABEL_RE)
-    diagram_covered, diagram_pending = _count_source_blocks(lines, _DIAGRAM_LABEL_RE)
-    h2 = [idx for idx, line in enumerate(lines) if line.startswith("## ")]
-    eligible_sections = 0
-    sourced_sections = 0
-    for index, start in enumerate(h2):
-        end = h2[index + 1] if index + 1 < len(h2) else len(lines)
-        if lines[start][3:].strip().casefold() in SOURCE_EXEMPT_HEADINGS:
-            continue
-        eligible_sections += 1
-        linked, _ = _count_source_blocks(lines[start + 1:end], _SECTION_LABEL_RE)
-        sourced_sections += int(linked > 0)
-    mermaid_block_count = len(_MERMAID_FENCE_RE.findall(markdown))
-
     scratch_targets: list[str] = []
     missing_targets: list[str] = []
     out_of_bounds_targets: list[str] = []
     line_counts: dict[Path, int] = {}
     for raw, (path, start, end) in targets.items():
+        if Path(path).is_absolute() or ".." in Path(path).parts:
+            missing_targets.append(raw)
+            continue
         if _is_scratch_path(path):
             scratch_targets.append(raw)
             continue
         if root is None:
             continue
         source_path = root / path
-        if not source_path.resolve().is_relative_to(root.resolve()) or not source_path.is_file():
+        try:
+            if not source_path.resolve().is_relative_to(root.resolve()) or not source_path.is_file():
+                missing_targets.append(raw)
+                continue
+        except (OSError, RuntimeError):
             missing_targets.append(raw)
             continue
         if start is None:
@@ -252,6 +265,43 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
         if start < 1 or end is None or end < start or end > line_count:
             out_of_bounds_targets.append(raw)
 
+    invalid = set(scratch_targets + missing_targets + out_of_bounds_targets)
+    valid_anchors = {
+        raw
+        for raw, (_, start, end) in targets.items()
+        if raw.lower().startswith("file://")
+        and start is not None
+        and end is not None
+        and 1 <= start <= end
+        and (evidence_spans is None or citation_in_evidence(raw, evidence_spans, root))
+    } - invalid
+    section_covered, section_pending = _count_source_blocks(lines, _SECTION_LABEL_RE, valid_anchors)
+    diagram_covered, diagram_pending = _count_source_blocks(lines, _DIAGRAM_LABEL_RE, valid_anchors)
+    h2 = [idx for idx, line in enumerate(lines) if line.startswith("## ")]
+    eligible_sections = 0
+    sourced_sections = 0
+    for start, end in zip(h2, h2[1:] + [len(lines)], strict=False):
+        if lines[start][3:].strip().casefold() in SOURCE_EXEMPT_HEADINGS:
+            continue
+        eligible_sections += 1
+        linked, _ = _count_source_blocks(lines[start + 1 : end], _SECTION_LABEL_RE, valid_anchors)
+        sourced_sections += int(linked > 0)
+    sourced_diagrams = 0
+    diagrams_with_source_block = 0
+    for end in diagram_ends:
+        label = end + 1
+        while label < len(lines) and not raw_lines[label].strip():
+            label += 1
+        if label < len(lines) and _DIAGRAM_LABEL_RE.match(lines[label]):
+            diagrams_with_source_block += 1
+            stop = label + 1
+            while stop < len(lines) and (
+                not raw_lines[stop].strip() or lines[stop].lstrip().startswith(("-", "*"))
+            ):
+                stop += 1
+            linked, _ = _count_source_blocks(lines[label:stop], _DIAGRAM_LABEL_RE, valid_anchors)
+            sourced_diagrams += int(linked > 0)
+
     return {
         "cited_files": sorted({path for path, _, _ in targets.values()}),
         "link_form_count": link_form_count,
@@ -262,7 +312,15 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
         "eligible_section_count": eligible_sections,
         "sourced_section_count": sourced_sections,
         "diagram_source_pending_count": diagram_pending,
-        "mermaid_block_count": mermaid_block_count,
+        "mermaid_block_count": len(diagram_ends),
+        "sourced_diagram_count": sourced_diagrams,
+        "diagram_source_missing_count": len(diagram_ends) - diagrams_with_source_block,
+        "noncanonical_source_labels": [
+            line.strip()
+            for line in lines
+            if (_SECTION_LABEL_RE.match(line) or _DIAGRAM_LABEL_RE.match(line))
+            and line.strip() not in {"**章节来源**", "**图表来源**"}
+        ],
         "scratch_targets": sorted(scratch_targets),
         "missing_targets": sorted(missing_targets),
         "out_of_bounds_targets": sorted(out_of_bounds_targets),
@@ -282,7 +340,7 @@ def page_is_covered(stats: dict[str, Any]) -> dict[str, bool]:
 
 
 def granularity_coverages(per_page_stats: list[dict[str, Any]]) -> dict[str, float]:
-    """Aggregate page-level coverage fractions (0.0 when there are no pages)."""
+    """Measure link/anchor presence by page, and provenance by section and diagram."""
     keys = ("link_form", "line_anchor", "section_source", "diagram_source")
     total = len(per_page_stats)
     if total == 0:
@@ -293,4 +351,16 @@ def granularity_coverages(per_page_stats: list[dict[str, Any]]) -> dict[str, flo
         for key in keys:
             if flags[key]:
                 covered[key] += 1
-    return {f"{key}_coverage": covered[key] / total for key in keys}
+    ratios = {f"{key}_coverage": covered[key] / total for key in keys}
+    sections = sum(stats["eligible_section_count"] for stats in per_page_stats)
+    diagrams = sum(stats["mermaid_block_count"] for stats in per_page_stats)
+    if sections:
+        ratios["section_source_coverage"] = (
+            sum(stats["sourced_section_count"] for stats in per_page_stats) / sections
+        )
+    ratios["diagram_source_coverage"] = (
+        sum(stats["sourced_diagram_count"] for stats in per_page_stats) / diagrams
+        if diagrams
+        else 1.0
+    )
+    return ratios
