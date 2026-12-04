@@ -1,0 +1,33 @@
+{
+  "id": "incremental-llm-cache",
+  "name": "incremental-llm-cache",
+  "title": "页面级增量更新与 LLM 缓存降本",
+  "description": "git diff 驱动页面级失效与选择性重生成，保留人工编辑区，LLM 缓存避免未变化页面重复调用。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "bingooyong",
+  "assignee": "bingooyong",
+  "createdAt": "2026-11-22",
+  "completedAt": "2026-12-04",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "11-22-qoder-plus-roadmap",
+  "relatedFiles": [
+    "repo_wiki/orchestration/generation_invalidation.py",
+    "repo_wiki/generator/composer_cache.py",
+    "repo_wiki/generator/manual_regions.py",
+    "repo_wiki/orchestration/service.py",
+    "repo_wiki/cli.py",
+    "tests/test_incremental_llm_update.py"
+  ],
+  "notes": "增量失效、SQLite 缓存、人工区块、知识卡缓存和成本输出已实现；验收见 acceptance.md。",
+  "meta": {}
+}

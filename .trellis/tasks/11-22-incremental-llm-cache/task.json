@@ -1,1 +1,0 @@
-{"id":"incremental-llm-cache","name":"incremental-llm-cache","title":"页面级增量更新与 LLM 缓存降本","description":"git diff 驱动页面级失效与选择性重生成，保留人工编辑区，LLM 缓存避免未变化页面重复调用。","status":"in_progress","priority":"P2","creator":"bingooyong","assignee":"bingooyong","createdAt":"2026-11-22","base_branch":"main","parent":"11-22-qoder-plus-roadmap"}
