@@ -2,7 +2,7 @@
 
 **裁定日期：** 2026-12-04
 
-**证据批次：** `real-20261204-r1`
+**证据批次：** `real-20261204-r3`（两仓实跑），历史批次 R1、R2 见下文
 
 **裁定：** **NO-GO / NOT_READY**
 
@@ -10,6 +10,10 @@
 Qoder Repo Wiki 的发布资格；它不否定历史单仓验证，也不把实现提交或计划当作运行验收。
 
 ## 决策摘要
+
+R3 在 repo-agent 和 ai-testing 两个隔离仓生成了 77 和 75 页，fallback 均为 0。两仓各有 8 项 strict 硬门禁失败，同仓长文对比均为 NOT_READY，发布命令均拒绝候选。
+
+## R1 七仓结果
 
 七个隔离仓库均以真实 MiniMax-M2.7 生成完成，且均没有 fallback 页面；但七个 run 的 strict
 verify 都返回非零，发布均未执行成功。因此 `real-20261204-r1` 不能发布 READY release，不能
@@ -142,6 +146,29 @@ compare 未就绪及缺少人工评审。repo-agent 的 9 个 HARD 代码为
 compare JSON/Markdown 与重放前哈希位于
 `/tmp/repowiki-matrix.En8OoE/r2-acceptance/`。R1 的整体 **NO-GO** 裁定保持不变，R2 也没有为
 repo-agent dogfood 或 ai-testing 建立 READY release。
+
+
+## R3 两仓真实生成（NO-GO）
+
+两仓共用生成器及验证器 `e8e9b82fc371ed383d99c50c4aee6540c6ac0761`，通过 OpenAI-compatible 适配器调用真实 `MiniMax-M2.7`。各仓 `execution.json` 的 `source_commit` 与其候选 manifest 中的 `target_git_commit`、`wiki_git_commit` 一致。生成前记录了 `indexed_commit`，本批证据没有独立的 `init`、`index` 命令记录。
+
+| 仓库 | 源码提交 | 页数 / LLM 调用 / fallback | 生成秒数 / 实际 token / 估算 USD | 行数中位数 | claim 覆盖率 |
+| --- | --- | --- | --- | --- | --- |
+| repo-agent | `0d6533fafdd8e0cb8b51b4dd00df4de4bb4803b2` | 77 / 77 / 0 | 609.06 / 330,909 / 0.330909 | 244 | 1,327 / 1,482（89.54%） |
+| ai-testing | `096d5771959b5346e00394f3a4a1614bb2ccb692` | 75 / 75 / 0 | 649.23 / 326,647 / 0.326647 | 263 | 1,366 / 1,521（89.81%） |
+
+两仓 `config --ci --probe`、`generate`、strict `verify`、`compare --ci`、`cost-estimate`、`release-publish` 的退出码依次为 `0 / 0 / 1 / 1 / 0 / 2`。成本按生成 token 与 CLI 默认费率估算，预检和探测用量未计入。两份候选 manifest 的 `readiness_state` 为 `READY`，strict 总评为 `FAIL`。发布命令均返回 `Strict verify grade is not PASS; cannot publish`，两处稳定目录均无 `repowiki/zh/manifest.json`。
+
+两仓共同的硬门禁为 `QODER_UNRESOLVED_FACT_CONFLICT`（分别 24、92 条）、`QODER_CITATION_INVALID`（分别 2、6 项）、`QODER_CITATION_FACT_COVERAGE_LOW`（门槛 95%）、`QODER_API_MERMAID_MISSING`、`QODER_API_AGGREGATION_LOW`、`QODER_PAGE_DUMP` 和 `QODER_PROSE_TOO_LOW`。repo-agent 另有 `QODER_FILE_REF_BROKEN`，ai-testing 另有 `QODER_CITATION_RELEVANCE_MISMATCH`。
+
+| 仓库 | 长文候选 / 同仓 Qoder 基线 | compare 断链数 | 知识卡 / 模块 | compare |
+| --- | --- | --- | --- | --- |
+| repo-agent | 77 / 71 | 37 | 79 / 24 | NOT_READY |
+| ai-testing | 75 / 70 | 25 | 29 / 8 | NOT_READY |
+
+两份对比均确认各自 canonical baseline 保持只读，均报告 `STRICT_VERIFY_NOT_PASS`、`QODER_COMPARISON_NOT_READY`、`MANUAL_REVIEW_REQUIRED`。两仓知识卡通过 schema 检查，ai-testing 的知识卡同仓基线对比与人工评审仍待完成。repo-agent 的 G11 仍需取得实际发布的 READY manifest。本批覆盖两仓，其余五仓沿用上文 R1 的运行证据。
+
+逐阶段退出码、耗时、基线指纹、门禁代码及产物哈希见 [matrix-r3.json](../.trellis/tasks/11-22-multi-repo-acceptance/matrix-r3.json)。原始运行日志与对比报告在本地 `.repo-agent-eval/matrix-20261204-r3/<repo>/`，候选路径见各仓 `execution.json` 的 `run_dir`。
 
 ## 下一次裁定
 
