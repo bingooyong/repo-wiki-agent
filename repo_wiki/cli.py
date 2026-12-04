@@ -751,30 +751,34 @@ def compare_command(
     from repo_wiki.verifier.qoder_strict_verifier import verify_qoder_like
 
     requested_formats = _normalize_formats(format)
+    comparison_target = _resolve_compare_content_root(target)
+    comparison_baseline = _resolve_compare_content_root(baseline)
     try:
-        baseline_entry = register_single_qoder_baseline(target_root=target, baseline_root=baseline)
+        baseline_entry = register_single_qoder_baseline(
+            target_root=comparison_target, baseline_root=baseline
+        )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     baseline = baseline_entry.root
 
-    comparator = create_repaired_comparator(target, baseline)
+    comparator = create_repaired_comparator(comparison_target, comparison_baseline)
     path_result = comparator.compare()
 
-    parity_report = create_parity_report(target, baseline_root=baseline)
+    parity_report = create_parity_report(comparison_target, baseline_root=comparison_baseline)
     parity_dict = parity_report.to_dict()
     metrics_by_name = {m["metric_name"]: m for m in parity_dict.get("metrics", [])}
 
     strict_result = verify_qoder_like(target, ci=True, strict=True)
     stale_git = _compute_stale_git(target, baseline)
-    pages_target = _count_markdown_pages(target)
-    pages_baseline = _count_markdown_pages(baseline)
-    chinese_depth = _compute_chinese_directory_depth(target, baseline)
-    file_line = _compute_file_line_citation_coverage(target)
-    llm_generation = _compute_llm_generation_coverage(target)
+    pages_target = _count_markdown_pages(comparison_target)
+    pages_baseline = _count_markdown_pages(comparison_baseline)
+    chinese_depth = _compute_chinese_directory_depth(comparison_target, comparison_baseline)
+    file_line = _compute_file_line_citation_coverage(comparison_target)
+    llm_generation = _compute_llm_generation_coverage(comparison_target)
 
     report_json = {
-        "target": str(target),
-        "baseline": str(baseline),
+        "target": str(comparison_target),
+        "baseline": str(comparison_baseline),
         "baseline_registry": {
             "source": baseline_entry.source,
             "root": str(baseline_entry.root),
@@ -1438,6 +1442,23 @@ def _count_markdown_pages(root: Path) -> int:
     return len(list(root.rglob("*.md"))) if root.exists() else 0
 
 
+def _resolve_compare_content_root(root: Path) -> Path:
+    """Return the long-form content root for CLI comparison metrics.
+
+    A qoder-like run also contains ``repowiki/knowledge/zh`` cards.  They are
+    distinct artifacts and must not inflate long-form parity counts.
+    """
+    candidates = (
+        root,
+        root / "repowiki" / "zh" / "content",
+        root / "content",
+    )
+    for candidate in candidates:
+        if candidate.is_dir() and candidate.name == "content":
+            return candidate
+    return root
+
+
 def _compute_chinese_directory_depth(target: Path, baseline: Path) -> dict[str, Any]:
     def calc(root: Path) -> int:
         max_depth = 0
@@ -1549,9 +1570,12 @@ def _compute_file_line_citation_coverage(root: Path) -> dict[str, Any]:
 
 
 def _compute_llm_generation_coverage(target: Path) -> dict[str, Any]:
-    manifest_path = (
-        target.parent / "manifest.json" if target.name == "content" else target / "manifest.json"
-    )
+    manifest_path = target / "manifest.json"
+    if target.name == "content":
+        manifest_path = next(
+            (parent / "manifest.json" for parent in target.parents if (parent / "manifest.json").is_file()),
+            manifest_path,
+        )
     if not manifest_path.exists():
         return {"coverage": None, "status": "missing", "manifest": None}
     try:

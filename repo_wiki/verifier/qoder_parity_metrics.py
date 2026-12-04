@@ -1085,20 +1085,18 @@ class ParityMetricExtractor:
         return results
 
     def _find_content_dir(self) -> Path | None:
-        """Find the content directory in the root."""
+        """Find the long-form content directory without falling into knowledge cards."""
         if self.root.exists() and self.root.is_dir() and self.root.name == "content":
             return self.root
         # Check common locations
         candidates = [
             self.root / "content",
+            self.root / "repowiki" / "zh" / "content",
             self.root / ".repo-agent-eval" / "content",
         ]
         for c in candidates:
-            if c.exists():
+            if c.is_dir():
                 return c
-        # Fallback: first directory with .md files
-        for f in self.root.rglob("*.md"):
-            return f.parent
         return None
 
     def _slug_from_path(self, path: Path) -> str | None:
