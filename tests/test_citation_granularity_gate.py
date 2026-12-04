@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 from repo_wiki.core.config import CitationGranularityConfig, RepoWikiConfig
 from repo_wiki.evidence.citation_metrics import (
@@ -235,6 +236,47 @@ class TestCitationStats:
         assert stats["scratch_targets"] == [".omx/tmp/scratch.py:1-2"]
         assert stats["missing_targets"] == ["file://src/missing.py#L1-L2"]
         assert stats["out_of_bounds_targets"] == ["file://src/short.py#L50-L90"]
+
+    def test_ignores_rich_text_and_incomplete_cite_markup(self, tmp_path):
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "present.py").write_text("ok\n", encoding="utf-8")
+        markdown = """# T
+
+<cite>src/missing.py:1</cite>
+<cite>待确认（本节无直接证据）</cite>
+<cite>src/present.py:1</
+This prose includes `GET /path: response_type=json` and a `repo` placeholder.
+<cite>src/present.py:1</cite>
+
+```mermaid
+<cite>examples/not-a-source.py:1</cite>
+```
+"""
+        stats = citation_stats(markdown, tmp_path)
+        assert stats["missing_targets"] == ["src/missing.py:1"]
+        assert stats["out_of_bounds_targets"] == []
+
+    def test_url_encoded_file_uri_resolves_and_caches_line_count(self, tmp_path):
+        source_dir = tmp_path / "src"
+        source_dir.mkdir()
+        source = source_dir / "with space.py"
+        source.write_text("one\ntwo\n", encoding="utf-8")
+        markdown = (
+            "[first](file://src/with%20space.py#L1)\n"
+            "[second](file://src/with%20space.py#L2)\n"
+        )
+        original_open = Path.open
+        opened_paths: list[Path] = []
+
+        def counting_open(path: Path, *args, **kwargs):
+            opened_paths.append(path)
+            return original_open(path, *args, **kwargs)
+
+        with patch.object(Path, "open", counting_open):
+            stats = citation_stats(markdown, tmp_path)
+        assert stats["missing_targets"] == []
+        assert stats["out_of_bounds_targets"] == []
+        assert opened_paths == [source]
 
     def test_granularity_coverages_page_level(self):
         good = citation_stats(

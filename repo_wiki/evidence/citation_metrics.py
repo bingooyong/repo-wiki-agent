@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from repo_wiki.evidence.citation_renderer import normalize_citation_ref
 from repo_wiki.scanner.docs_scanner import PROCESS_SCRATCH_DIRS
@@ -22,7 +23,10 @@ SECTION_SOURCE_LABELS = ("章节来源", "本节来源", "分节来源", "sectio
 DIAGRAM_SOURCE_LABELS = ("图表来源", "图示来源", "diagram sources")
 
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]\n]*)\]\(([^)\n]+)\)")
-_CITE_BLOCK_RE = re.compile(r"<cite>\s*(.*?)\s*</cite>", re.DOTALL)
+# Only complete, non-nested cite blocks are citation markup.  A permissive
+# ``.*?`` matcher can absorb prose after an incomplete opening tag until the
+# next closing tag, making ordinary page content look like source paths.
+_CITE_BLOCK_RE = re.compile(r"<cite>\s*([^<]+?)\s*</cite>", re.DOTALL)
 _BRACKET_CITE_RE = re.compile(r"\[cite:\s*([^\]]+?)\]")
 _MERMAID_FENCE_RE = re.compile(r"```mermaid\b", re.IGNORECASE)
 _PLAIN_REF_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?(?:\s*\([^)]*\))?$")
@@ -73,6 +77,7 @@ def _parse_file_uri(target: str) -> tuple[str, int | None, int | None] | None:
     if not match:
         return None
     path, start, end = match.groups()
+    path = unquote(path)
     if start is None:
         return path, None, None
     start_i = int(start)
@@ -82,6 +87,23 @@ def _parse_file_uri(target: str) -> tuple[str, int | None, int | None] | None:
 def _is_scratch_path(path: str) -> bool:
     parts = Path(path.replace("\\", "/")).parts
     return any(part in PROCESS_SCRATCH_DIRS for part in parts)
+
+
+def _is_plain_citation_ref(value: str) -> bool:
+    """Return whether a plain cite body has repository-reference syntax.
+
+    Plain cite markup is allowed for legacy pages, but arbitrary prose inside
+    malformed or nested ``<cite>`` markup is not a citation target.  A line
+    range is always a citation; file-level references must still look like a
+    relative path rather than a natural-language placeholder.
+    """
+    if _PLAIN_REF_RE.fullmatch(value):
+        return True
+    stripped = value.removeprefix("source:").strip()
+    return bool(
+        re.fullmatch(r"(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+", stripped)
+        or re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_.-]+", stripped)
+    )
 
 
 def _count_source_blocks(lines: list[str], label_re: re.Pattern[str]) -> tuple[int, int]:
@@ -177,6 +199,8 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
             continue
         if normalized.lower().startswith("source:"):
             normalized = normalized[len("source:") :].strip()
+        if not _is_plain_citation_ref(normalized):
+            continue
         match = _PLAIN_REF_RE.match(normalized)
         if match:
             path, start_text, end_text = match.groups()
@@ -203,6 +227,7 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
     scratch_targets: list[str] = []
     missing_targets: list[str] = []
     out_of_bounds_targets: list[str] = []
+    line_counts: dict[Path, int] = {}
     for raw, (path, start, end) in targets.items():
         if _is_scratch_path(path):
             scratch_targets.append(raw)
@@ -215,11 +240,15 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
             continue
         if start is None:
             continue
-        try:
-            line_count = sum(1 for _ in source_path.open("r", encoding="utf-8", errors="ignore"))
-        except OSError:
-            missing_targets.append(raw)
-            continue
+        if source_path not in line_counts:
+            try:
+                line_counts[source_path] = sum(
+                    1 for _ in source_path.open("r", encoding="utf-8", errors="ignore")
+                )
+            except OSError:
+                missing_targets.append(raw)
+                continue
+        line_count = line_counts[source_path]
         if start < 1 or end is None or end < start or end > line_count:
             out_of_bounds_targets.append(raw)
 
