@@ -222,7 +222,6 @@ def build_generation_quality_documents(
         },
         "aggregate_summary": {"quality_states": dict(counts)},
         "page_quality": quality_pages,
-        "pages": quality_pages,
     }
     return page_registry, quality_report
 

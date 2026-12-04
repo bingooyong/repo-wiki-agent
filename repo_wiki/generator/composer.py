@@ -33,7 +33,11 @@ from repo_wiki.llm.config import LLMProviderConfig
 from repo_wiki.llm.models import ChatMessage, ChatRequest, ChatResponse, LLMProvider
 from repo_wiki.llm.providers import create_mock_provider
 from repo_wiki.llm.retry import chat_with_retry
-from repo_wiki.planner.schema import INVENTORY_SERVICE_API_PAGE_ID, WikiPagePlan
+from repo_wiki.planner.schema import (
+    INVENTORY_SERVICE_API_PAGE_ID,
+    WikiPagePlan,
+    WikiTaxonomyCategory,
+)
 from repo_wiki.prompts.contracts import (
     PagePromptContract,
     PagePromptType,
@@ -449,7 +453,7 @@ class LLMPageComposer:
         for i, candidate in enumerate(binding.candidates[:8]):  # Limit to 8
             span = candidate.span
             symbol_info = f" (symbol: {span.symbol})" if span.symbol else ""
-            snippet = self._compact_snippet(getattr(span, "span_text", "") or "")
+            snippet = self._compact_snippet(getattr(span, "span_text", "") or "", max_chars=900)
             if snippet:
                 lines.append(
                     f"- {span.file_path}:{span.line_start}-{span.line_end}{symbol_info}: {snippet}"
@@ -467,8 +471,7 @@ class LLMPageComposer:
         name = unique_root_readme_name(self.workspace_root)
         if name and name != "README.md":
             return (
-                f"- 本仓库根 README 是 `{name}`。引用时写 `<cite>{name}:1-3</cite>`，"
-                "不要写不存在的 README.md。"
+                f"- 本仓库根 README 是 `{name}`。只有来源清单给出了它的实际行范围时才能引用。"
             )
         return (
             "- 引用仓库根 README 时必须使用仓库中实际存在的文件名"
@@ -480,7 +483,7 @@ class LLMPageComposer:
         required_headings = [
             section.heading_text for section in input.skeleton.headings if section.required
         ]
-        headings_text = "\n".join(f"- {heading}" for heading in required_headings[:6])
+        headings_text = "\n".join(f"- {heading}" for heading in required_headings)
         evidence_context = (
             self._build_evidence_context(input.evidence_binding)
             if input.evidence_binding and input.evidence_binding.candidates
@@ -492,7 +495,7 @@ class LLMPageComposer:
         product_description = context.get("product_description") or "（未解析到产品描述）"
         repository_name = context.get("repository_name") or input.context.repository_name
         api_quality_rules = ""
-        if page.category.value == "api_reference":
+        if page.category == WikiTaxonomyCategory.API_REFERENCE:
             api_quality_rules = (
                 "\nAPI 页面附加要求：\n"
                 "- 正文必须 prose-first，禁止把端点清单作为主体。\n"
@@ -515,12 +518,13 @@ class LLMPageComposer:
 写作要求：
 - 输出完整 Markdown，不要解释你的过程。
 - 必须以 `# {page.title}` 开头。
-- 正文控制在 900 到 1400 个中文字符之间，避免长篇泛化。
+- 按证据深度展开。解释源码中可确认的入口、处理步骤、数据与返回值、失败分支，使用能帮助读者复现的代码片段。
 - 必须使用下面的源码证据，不允许编造不存在的模块、API 或版本。
-- 至少保留 3 个 `<cite>` 引用，格式为仓库相对路径加行号范围，例如 `<cite>src/app.py:1-10</cite>`。
+- 每个事实段落、关键列表项末尾都在同一行写 <cite>，逐字采用下方源码证据中的相对路径和行范围。每个引用必须直接支持前面的结论。
+- 同一章节有多个独立结论时分别引用。源码没有说明的接口、原因或性能数据只在“待确认”中列出具体问题。
 {self._root_readme_cite_rule()}
 - 使用段落解释为主，列表只用于核心组件或检查项。
-- 如果证据不足，明确写”当前证据显示”，不要过度推断。
+- 代码块仅使用证据片段。保留函数和类名，图中每条边都应能在给出的调用或依赖中定位。
 - 简介必须使用上面的产品身份描述，不要只写包名 slug 或运行时角色。
 {api_quality_rules}
 

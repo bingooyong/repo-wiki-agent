@@ -59,7 +59,7 @@ def test_docs_inventory_schema_and_doc_types(tmp_path: Path) -> None:
     assert "api" in types
 
 
-def test_authority_and_freshness_for_stale_and_conflicting_docs(tmp_path: Path) -> None:
+def test_authority_and_freshness_for_stale_docs(tmp_path: Path) -> None:
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "roadmap.md").write_text(
         """
@@ -75,8 +75,9 @@ Deprecated endpoint: `/legacy/v1/users`
     assert doc["doc_type"] == "planning"
     assert doc["authority_level"] in {"historical", "design_doc"}
     assert doc["freshness_score"] < 1.0
-    assert doc["conflict_level"] in {"stale", "conflicting"}
-    assert doc["stale_references"] or doc["conflicting_claims"]
+    assert doc["conflict_level"] == "conflicting"
+    assert doc["stale_references"]
+    assert doc["conflicting_claims"] == []
 
 
 def test_incremental_cache_skips_unchanged_docs(tmp_path: Path) -> None:

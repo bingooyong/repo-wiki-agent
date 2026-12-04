@@ -34,7 +34,7 @@ from repo_wiki.orchestration.runtime_store import (
 )
 from repo_wiki.retrieval.service import RetrievalService
 from repo_wiki.scanner.artifacts import has_frontend_wiki_surface, write_source_of_truth
-from repo_wiki.scanner.repository_scanner import RepositoryScanner
+from repo_wiki.scanner.repository_scanner import RepositoryScanner, ScannedFile
 from repo_wiki.verifier.service import VerifierService
 
 if TYPE_CHECKING:
@@ -444,7 +444,7 @@ class RepoWikiService:
 
         info("stage evidence started")
         stage.start("evidence")
-        evidence_spans = self._extract_evidence_spans()
+        evidence_spans = self._extract_evidence_spans(scanned_files)
         evidence_bindings = self._bind_evidence_to_plan(plan, evidence_spans)
         stage.stop("evidence")
         info(
@@ -989,125 +989,41 @@ class RepoWikiService:
         base = category_paths.get(category, "docs/pages")
         return f"{base}/{page_id}.md"
 
-    def _extract_evidence_spans(self) -> list[EvidenceSpanRecord]:
-        """Extract source spans for composer evidence without writing runtime state."""
-        import os
-
+    def _extract_evidence_spans(
+        self, scanned_files: list[ScannedFile] | None = None
+    ) -> list[EvidenceSpanRecord]:
+        """Build composer evidence from the same sanitized inputs as the source inventory."""
         from repo_wiki.orchestration.runtime_store import EvidenceSpanRecord
-        from repo_wiki.scanner.docs_scanner import (
-            PROCESS_SCRATCH_DIRS,
-            is_eval_or_agent_instruction_doc,
-            is_init_generated_doc,
-        )
+        from repo_wiki.scanner.docs_scanner import is_product_citation_source
         from repo_wiki.scanner.source_spans import SourceSpanExtractor
 
+        files = scanned_files if scanned_files is not None else list(
+            RepositoryScanner(self.config).iter_scanned_files()
+        )
         extractor = SourceSpanExtractor()
         spans: list[EvidenceSpanRecord] = []
-        denied_dirs = (
-            set(self.config.security.deny_dirs)
-            | set(PROCESS_SCRATCH_DIRS)
-            | {
-                ".repo-agent-eval",
-                ".qoder",
-                ".repo-wiki",
-                ".git",
-                ".gradle",
-                ".idea",
-                "target",
-                "out",
-                ".artifact-venv",
-                ".m2-temp",
-                ".pytest_cache",
-                ".ruff_cache",
-                ".playwright-mcp",
-                "playwright-report",
-                "test-results",
-                "result",
-                "output",
-                "logs",
-                "log",
-            }
-        )
-        max_size = self.config.security.max_file_size_kb * 1024
-        max_spans = 3000
+        # Reserve evidence for product code before large documentation and test trees.
+        def priority(item: ScannedFile) -> tuple[bool, bool, str]:
+            path = item.path
+            return (
+                any(p in {"tests", "test", "fixtures"} for p in path.parts),
+                path.suffix.lower() in {".md", ".rst"},
+                path.as_posix(),
+            )
 
-        for dirpath, dirnames, filenames in os.walk(
-            self.root, followlinks=self.config.scan.follow_symlinks
-        ):
-            if len(spans) >= max_spans:
-                break
-            current_dir = Path(dirpath)
-            try:
-                current_rel = current_dir.relative_to(self.root)
-            except ValueError:
+        for item in sorted(files, key=priority):
+            if not is_product_citation_source(item.path.as_posix(), item.text):
                 continue
-
-            dirnames[:] = [
-                dirname
-                for dirname in sorted(dirnames)
-                if not self._should_prune_evidence_dir(current_rel / dirname, denied_dirs)
-            ]
-
-            for filename in sorted(filenames):
-                if len(spans) >= max_spans:
-                    break
-                path = current_dir / filename
-                if not path.is_file():
-                    continue
-                try:
-                    relative = path.relative_to(self.root)
-                except ValueError:
-                    continue
-                if any(part in denied_dirs for part in relative.parts):
-                    continue
-                if self._matches_project_exclude(relative):
-                    continue
-                rel = relative.as_posix()
-                if is_eval_or_agent_instruction_doc(rel):
-                    continue
-                if path.stat().st_size > max_size:
-                    continue
-
-                try:
-                    content = path.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
-                    continue
-                if is_init_generated_doc(rel, content):
-                    continue
-
-                for span in extractor.extract_from_file(relative, content):
-                    lines = content.splitlines()
-                    snippet = "\n".join(lines[max(span.line_start - 1, 0) : span.line_end])
-                    spans.append(
-                        EvidenceSpanRecord(
-                            digest=span.digest,
-                            file_path=span.file,
-                            line_start=span.line_start,
-                            line_end=span.line_end,
-                            language=span.language,
-                            symbol=span.symbol,
-                            span_text=snippet,
-                            confidence=1.0,
-                        )
-                    )
-
+            lines = item.text.splitlines()
+            for span in extractor.extract_from_file(item.path, item.text):
+                spans.append(EvidenceSpanRecord(
+                    digest=span.digest, file_path=span.file, line_start=span.line_start,
+                    line_end=span.line_end, language=span.language, symbol=span.symbol,
+                    span_text="\n".join(lines[span.line_start - 1:span.line_end]), confidence=1.0,
+                ))
+                if len(spans) == 3000:
+                    return spans
         return spans
-
-    def _should_prune_evidence_dir(self, relative_path: Path, denied_dirs: set[str]) -> bool:
-        rel = relative_path.as_posix()
-        if rel in {"", "."}:
-            return False
-        if any(part in denied_dirs for part in relative_path.parts):
-            return True
-        if self._matches_project_exclude(relative_path):
-            return True
-        return False
-
-    def _matches_project_exclude(self, relative_path: Path) -> bool:
-        import fnmatch
-
-        rel = relative_path.as_posix()
-        return any(fnmatch.fnmatch(rel, pattern) for pattern in self.config.project.exclude)
 
     def _bind_evidence_to_plan(
         self,
@@ -1115,35 +1031,18 @@ class RepoWikiService:
         evidence_spans: list[EvidenceSpanRecord],
     ) -> dict[str, PageEvidenceBinding]:
         from repo_wiki.evidence.ranking import (
-            EvidenceCandidate,
             PageEvidenceBinding,
-            filter_ranked_candidates_by_ownership,
             rank_evidence_for_page,
         )
 
         bindings: dict[str, PageEvidenceBinding] = {}
         for page in plan.pages:
             candidates = rank_evidence_for_page(page, evidence_spans)
-            candidates = filter_ranked_candidates_by_ownership(page, candidates)
-            if not candidates and evidence_spans:
-                fallback = []
-                for idx, span in enumerate(evidence_spans[:5]):
-                    evidence_id = getattr(span, "id", None)
-                    fallback.append(
-                        EvidenceCandidate(
-                            evidence_id=evidence_id if evidence_id is not None else idx,
-                            span=span,
-                            score=0.1,
-                            match_signals=["fallback"],
-                            citation_order=idx,
-                        )
-                    )
-                candidates = filter_ranked_candidates_by_ownership(page, fallback)
             bindings[page.page_id] = PageEvidenceBinding(
                 page_id=page.page_id,
                 doc_type=page.category.value,
                 candidates=candidates,
-                insufficient_evidence=len(candidates) == 0 and bool(evidence_spans),
+                insufficient_evidence=not candidates,
                 bound_count=len(candidates),
             )
         return bindings
@@ -1218,6 +1117,9 @@ class RepoWikiService:
             entry["cited_files"] = list(stats.get("cited_files", []))
             entry["line_anchor_count"] = int(stats.get("line_anchor_count", 0))
             entry["section_source_count"] = int(stats.get("section_source_count", 0))
+            entry["eligible_section_count"] = int(stats.get("eligible_section_count", 0))
+            entry["sourced_section_count"] = int(stats.get("sourced_section_count", 0))
+            entry["section_source_pending_count"] = int(stats.get("section_source_pending_count", 0))
             entry["scratch_target_count"] = len(stats.get("scratch_targets", []))
             entry["out_of_bounds_target_count"] = len(stats.get("out_of_bounds_targets", []))
             entry["missing_target_count"] = len(stats.get("missing_targets", []))
@@ -2100,19 +2002,6 @@ class RepoWikiService:
 
         return content.strip() + "\n"
 
-    # Housekeeping sections that carry no product claims and need no 章节来源 block.
-    _SOURCE_EXEMPT_H2 = {
-        "目录",
-        "table of contents",
-        "contents",
-        "toc",
-        "源码引用",
-        "阅读说明",
-        "证据状态",
-        "api 证据状态",
-        "架构图",
-    }
-
     def _match_section_candidates(
         self, heading: str, body: str, candidates: list[Any]
     ) -> list[Any]:
@@ -2146,20 +2035,25 @@ class RepoWikiService:
 
     def _append_section_sources(self, content: str, candidates: list[Any]) -> str:
         """Append a **章节来源** block at the end of each claim-bearing H2 section."""
-        from repo_wiki.evidence.citation_metrics import _SECTION_LABEL_RE
+        from repo_wiki.evidence.citation_metrics import (
+            _SECTION_LABEL_RE,
+            SOURCE_EXEMPT_HEADINGS,
+            _outside_fences,
+        )
         from repo_wiki.evidence.citation_renderer import CiteBlock, SectionSource
 
         lines = content.splitlines()
-        h2_indices = [i for i, line in enumerate(lines) if line.startswith("## ")]
+        prose = _outside_fences(lines)
+        h2_indices = [i for i, line in enumerate(prose) if line.startswith("## ")]
         if not h2_indices:
             return content
         insertions: dict[int, list[str]] = {}
         for pos, start in enumerate(h2_indices):
             heading = lines[start][3:].strip()
-            if heading.lower() in self._SOURCE_EXEMPT_H2:
+            if heading.casefold() in SOURCE_EXEMPT_HEADINGS:
                 continue
             end = h2_indices[pos + 1] if pos + 1 < len(h2_indices) else len(lines)
-            body_lines = lines[start + 1 : end]
+            body_lines = prose[start + 1 : end]
             if any(_SECTION_LABEL_RE.match(line) for line in body_lines):
                 continue
             body = "\n".join(body_lines)

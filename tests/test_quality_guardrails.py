@@ -26,6 +26,7 @@ from repo_wiki.verifier.quality_guardrails import (
     QualityReasonCode,
     check_document_quality,
     create_quality_checker,
+    validate_candidate_content,
 )
 
 
@@ -582,3 +583,30 @@ The architecture follows a microservices pattern with clear boundaries.
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_candidate_guardrails_accept_internal_relative_link_and_code_literal(tmp_path: Path) -> None:
+    content = tmp_path / "content"
+    nested = content / "架构设计"
+    nested.mkdir(parents=True)
+    (content / "项目概述.md").write_text("# 项目\n", encoding="utf-8")
+    (nested / "架构.md").write_text(
+        "[概览](../项目概述.md)\n\n```sh\necho '${example}'\n```\n",
+        encoding="utf-8",
+    )
+    assert validate_candidate_content(content)["valid"] is True
+
+
+def test_candidate_guardrails_report_placeholder_and_bad_links(tmp_path: Path) -> None:
+    content = tmp_path / "content"
+    content.mkdir()
+    (content / "page.md").write_text(
+        "${unresolved}\n[missing](missing.md)\n[outside](../../secret.md)\n",
+        encoding="utf-8",
+    )
+    result = validate_candidate_content(content)
+    assert result["valid"] is False
+    assert result["placeholders"][0]["placeholder"] == "${unresolved}"
+    assert [item["reason"] for item in result["broken_links"]] == [
+        "target does not exist", "target escapes candidate content root"
+    ]

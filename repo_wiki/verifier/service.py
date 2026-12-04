@@ -316,7 +316,7 @@ class VerifierService:
         return CheckResult(
             name="manual-region-markers", status="FAIL" if errors else "PASS",
             message="Invalid manual markers" if errors else "Manual markers paired",
-            details={"errors": errors}, reason_code="MANUAL_MARKER_INVALID" if errors else None,
+            details={"errors": errors}, reason_code="MANUAL_MARKER_INVALID" if errors else "",
             gate_type=GateType.HARD,
         )
 

@@ -28,6 +28,31 @@ _MERMAID_FENCE_RE = re.compile(r"```mermaid\b", re.IGNORECASE)
 _PLAIN_REF_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?(?:\s*\([^)]*\))?$")
 _FILE_URI_RE = re.compile(r"^file://([^#\s]+)(?:#L(\d+)(?:-L(\d+))?)?$", re.IGNORECASE)
 _PENDING_MARKER = "待确认"
+SOURCE_EXEMPT_HEADINGS = {
+    "目录", "table of contents", "contents", "toc", "源码引用", "阅读说明",
+    "证据状态", "api 证据状态", "架构图",
+}
+
+
+def _outside_fences(lines: list[str]) -> list[str]:
+    """Keep Markdown line boundaries while ignoring examples inside fenced code."""
+    masked = []
+    fence = ""
+    for line in lines:
+        stripped = line.lstrip()
+        if fence:
+            closing = stripped.rstrip()
+            if closing.startswith(fence) and not closing.strip(fence[0]):
+                fence = ""
+            masked.append("")
+            continue
+        marker = re.match(r"^(`{3,}|~{3,})", stripped)
+        if marker:
+            fence = marker.group(1)
+            masked.append(line if stripped[len(fence):].strip().lower() == "mermaid" else "")
+        else:
+            masked.append(line)
+    return masked
 
 
 def _source_label_re(labels: tuple[str, ...]) -> re.Pattern[str]:
@@ -78,7 +103,7 @@ def _count_source_blocks(lines: list[str], label_re: re.Pattern[str]) -> tuple[i
                 continue
             if not stripped.startswith(("-", "*")):
                 break
-            if _MARKDOWN_LINK_RE.search(stripped):
+            if any(_parse_file_uri(target) for _, target in _MARKDOWN_LINK_RE.findall(stripped)):
                 has_link = True
             if _PENDING_MARKER in stripped:
                 has_pending = True
@@ -105,7 +130,8 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
       (existence/bounds checks run only when ``workspace_root`` is given)
     """
     root = Path(workspace_root) if workspace_root is not None else None
-    lines = markdown.splitlines()
+    lines = _outside_fences(markdown.splitlines())
+    markdown = "\n".join(lines)
 
     link_form_count = 0
     line_anchor_count = 0
@@ -153,13 +179,25 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
             normalized = normalized[len("source:") :].strip()
         match = _PLAIN_REF_RE.match(normalized)
         if match:
-            path, start, end = match.groups()
-            add_target(raw, path, int(start), int(end) if end else int(start))
+            path, start_text, end_text = match.groups()
+            start = int(start_text)
+            end = int(end_text) if end_text else start
+            add_target(raw, path, start, end)
         elif normalized and not normalized.startswith("#"):
             add_target(raw, normalized, None, None)
 
     section_covered, section_pending = _count_source_blocks(lines, _SECTION_LABEL_RE)
     diagram_covered, diagram_pending = _count_source_blocks(lines, _DIAGRAM_LABEL_RE)
+    h2 = [idx for idx, line in enumerate(lines) if line.startswith("## ")]
+    eligible_sections = 0
+    sourced_sections = 0
+    for index, start in enumerate(h2):
+        end = h2[index + 1] if index + 1 < len(h2) else len(lines)
+        if lines[start][3:].strip().casefold() in SOURCE_EXEMPT_HEADINGS:
+            continue
+        eligible_sections += 1
+        linked, _ = _count_source_blocks(lines[start + 1:end], _SECTION_LABEL_RE)
+        sourced_sections += int(linked > 0)
     mermaid_block_count = len(_MERMAID_FENCE_RE.findall(markdown))
 
     scratch_targets: list[str] = []
@@ -172,7 +210,7 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
         if root is None:
             continue
         source_path = root / path
-        if not source_path.is_file():
+        if not source_path.resolve().is_relative_to(root.resolve()) or not source_path.is_file():
             missing_targets.append(raw)
             continue
         if start is None:
@@ -192,6 +230,8 @@ def citation_stats(markdown: str, workspace_root: str | Path | None = None) -> d
         "section_source_count": section_covered,
         "diagram_source_count": diagram_covered,
         "section_source_pending_count": section_pending,
+        "eligible_section_count": eligible_sections,
+        "sourced_section_count": sourced_sections,
         "diagram_source_pending_count": diagram_pending,
         "mermaid_block_count": mermaid_block_count,
         "scratch_targets": sorted(scratch_targets),

@@ -14,6 +14,7 @@ import fnmatch
 import hashlib
 import json
 import re
+import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
@@ -26,6 +27,7 @@ _DEFAULT_KNOWLEDGE_PLAN_PATH = Path(".repo-wiki/knowledge-plan.yaml")
 _DOC_SUFFIXES = {".md", ".markdown", ".rst", ".adoc", ".asciidoc", ".txt"}
 _CACHE_DIR = ".repo-wiki/cache"
 _CACHE_FILE = "docs_scanner_state.json"
+_CONFLICT_EXTRACTION_VERSION = "same-fact-key-v1"
 
 
 def _normalize_rel_path(value: str | Path) -> str:
@@ -225,6 +227,57 @@ def _safe_read(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except Exception:
         return ""
+
+
+def extract_repository_configuration_facts(repo_root: Path) -> list[dict[str, str]]:
+    """Extract runtime requirements with a stable key and source-file evidence."""
+    facts: list[dict[str, str]] = []
+    pyproject = repo_root / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
+            requirement = project.get("requires-python") if isinstance(project, dict) else None
+            if isinstance(requirement, str) and requirement.strip():
+                facts.append(
+                    {
+                        "fact_key": "runtime:python",
+                        "value": requirement.strip(),
+                        "evidence_path": "pyproject.toml",
+                    }
+                )
+        except (OSError, tomllib.TOMLDecodeError):
+            pass
+    package_json = repo_root / "package.json"
+    if package_json.is_file():
+        try:
+            payload = json.loads(package_json.read_text(encoding="utf-8"))
+            engines = payload.get("engines", {}) if isinstance(payload, dict) else {}
+            requirement = engines.get("node") if isinstance(engines, dict) else None
+            if isinstance(requirement, str) and requirement.strip():
+                facts.append(
+                    {
+                        "fact_key": "runtime:node",
+                        "value": requirement.strip(),
+                        "evidence_path": "package.json",
+                    }
+                )
+        except (OSError, json.JSONDecodeError):
+            pass
+    return facts
+
+
+def _extract_document_runtime_facts(text: str) -> dict[str, str]:
+    facts: dict[str, str] = {}
+    for runtime, key in (("python", "runtime:python"), (r"node(?:\.js|js)?", "runtime:node")):
+        match = re.search(
+            rf"\b{runtime}\s*(?:version\s*)?(>=|==|~=|\^)?\s*(\d+(?:\.\d+){{1,2}}\+?)(?![\w.])",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            operator, version = match.groups()
+            facts[key] = (operator or (">=" if version.endswith("+") else "")) + version.rstrip("+")
+    return facts
 
 
 def _flatten_source_tokens(source_inventory: dict[str, Any]) -> tuple[set[str], set[str]]:
@@ -433,6 +486,7 @@ class _DocScanRecord:
     conflict_level: str
     stale_references: list[str]
     conflicting_claims: list[str]
+    fact_conflicts: list[dict[str, str]]
     content_sha256: str
     line_count: int
     last_modified: str
@@ -448,6 +502,7 @@ class _DocScanRecord:
             "conflict_level": self.conflict_level,
             "stale_references": self.stale_references,
             "conflicting_claims": self.conflicting_claims,
+            "fact_conflicts": self.fact_conflicts,
             "content_sha256": self.content_sha256,
             "line_count": self.line_count,
             "last_modified": self.last_modified,
@@ -550,7 +605,14 @@ class DocumentationScanner:
         docs_filter: DocsScanFilter | dict[str, Any] | None = None,
         persist_cache: bool = True,
     ) -> dict[str, Any]:
-        names, paths = _flatten_source_tokens(source_inventory)
+        _names, paths = _flatten_source_tokens(source_inventory)
+        source_facts = {
+            str(item.get("fact_key")): str(item.get("value"))
+            for item in source_inventory.get("configuration_facts", [])
+            if isinstance(item, dict)
+            and isinstance(item.get("fact_key"), str)
+            and isinstance(item.get("value"), str)
+        }
         active_filter = DocsScanFilter.from_plan(docs_filter)
         filter_fingerprint = active_filter.fingerprint() if active_filter is not None else ""
         previous = self._load_cache() if incremental else {}
@@ -572,6 +634,7 @@ class DocumentationScanner:
                 and isinstance(prev_item, dict)
                 and prev_item.get("content_sha256") == digest
                 and prev_filter_fingerprint == filter_fingerprint
+                and prev_item.get("_conflict_extraction_version") == _CONFLICT_EXTRACTION_VERSION
             ):
                 public_item = {k: v for k, v in prev_item.items() if not k.startswith("_")}
                 docs.append(public_item)
@@ -594,13 +657,13 @@ class DocumentationScanner:
                 authority_score_overridden = True
             spec_score = _specificity(text)
             if is_init_generated_doc(rel, text):
-                claim_names: set[str] = set()
+                _claim_names: set[str] = set()
                 claim_paths: set[str] = set()
                 authority_level = "historical"
                 authority_base = 0.1
                 authority_score_overridden = True
             else:
-                claim_names, claim_paths = _extract_claims(text)
+                _claim_names, claim_paths = _extract_claims(text)
 
             stale_refs = sorted(
                 [
@@ -609,16 +672,33 @@ class DocumentationScanner:
                     if p not in paths and not _repo_path_exists(self.repo_root, p)
                 ]
             )
-            conflicting_claims = sorted(
-                [
-                    n
-                    for n in claim_names
-                    if n not in names and n.endswith(("service", "api", "model"))
-                ]
-            )
-            freshness = max(0.0, 1.0 - (0.2 * len(stale_refs) + 0.15 * len(conflicting_claims)))
+            # A bare term such as ``UserService`` or ``API`` is not a competing
+            # fact: it has neither an authoritative key nor a contradictory
+            # value.  Treating every unrecognised term in plans, tests, and
+            # historical docs as a source conflict creates false release blocks.
+            # Real value conflicts must be supplied as structured same-key facts
+            # to the conflict resolver; this scanner only establishes stale paths.
+            conflicting_claims: list[str] = []
+            fact_conflicts = [
+                {
+                    "fact_key": key,
+                    "source_value": source_facts[key],
+                    "doc_value": value,
+                    "evidence_path": next(
+                        (
+                            str(item.get("evidence_path"))
+                            for item in source_inventory.get("configuration_facts", [])
+                            if isinstance(item, dict) and item.get("fact_key") == key
+                        ),
+                        "",
+                    ),
+                }
+                for key, value in _extract_document_runtime_facts(text).items()
+                if key in source_facts and source_facts[key] != value
+            ]
+            freshness = max(0.0, 1.0 - (0.2 * len(stale_refs)))
 
-            if stale_refs or conflicting_claims:
+            if stale_refs or fact_conflicts:
                 conflict = "conflicting"
             elif freshness < 0.75:
                 conflict = "stale"
@@ -643,6 +723,7 @@ class DocumentationScanner:
                 conflict_level=conflict,
                 stale_references=stale_refs,
                 conflicting_claims=conflicting_claims,
+                fact_conflicts=fact_conflicts,
                 content_sha256=digest,
                 line_count=text.count("\n") + (1 if text else 0),
                 last_modified=datetime.fromtimestamp(doc.stat().st_mtime, tz=UTC).isoformat(),
@@ -650,6 +731,7 @@ class DocumentationScanner:
             docs.append(record)
             cached_record = dict(record)
             cached_record["_scan_filter_fingerprint"] = filter_fingerprint
+            cached_record["_conflict_extraction_version"] = _CONFLICT_EXTRACTION_VERSION
             next_cache[rel] = cached_record
             rescanned += 1
 

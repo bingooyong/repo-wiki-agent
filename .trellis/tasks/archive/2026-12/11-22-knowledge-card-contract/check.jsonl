@@ -1,0 +1,3 @@
+{"file": ".trellis/tasks/archive/2026-12/11-22-knowledge-card-contract/research/knowledge-card-schema.md", "reason": "schema 校验、对比指标与关系 reason 抽样验收"}
+{"file":".trellis/tasks/archive/2026-12/11-22-knowledge-card-contract/comparison.json","reason":"两仓知识卡 schema、模块覆盖、卡片类型覆盖、关系 reason 抽样与跳过原因证据"}
+{"file":"tests/test_knowledge_cards.py","reason":"结构损坏、未知横切类型和条件卡缺证据回归"}

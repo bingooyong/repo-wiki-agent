@@ -201,6 +201,7 @@ class TestWikiTaxonomyCategory:
             "API参考",
             "部署运维",
             "开发指南",
+            "测试与质量",
             "安全合规",
             "故障排除",
         ]
@@ -209,7 +210,7 @@ class TestWikiTaxonomyCategory:
 
     def test_default_taxonomy(self):
         """Test default Chinese taxonomy."""
-        assert len(DEFAULT_CHINESE_TAXONOMY) == 11
+        assert len(DEFAULT_CHINESE_TAXONOMY) == 12
 
 
 class TestRepositoryIdentity:

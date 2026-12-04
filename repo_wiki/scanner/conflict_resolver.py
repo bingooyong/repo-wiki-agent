@@ -24,35 +24,23 @@ def _now_iso() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _to_token_set(source_inventory: dict[str, Any]) -> set[str]:
-    tokens: set[str] = set()
-    for key in (
-        "services",
-        "api_surfaces",
-        "data_models",
-        "frontend_callers",
-        "deployment_assets",
-        "tests",
-    ):
-        items = source_inventory.get(key, [])
-        if not isinstance(items, list):
+def _source_values_by_fact_key(source_inventory: dict[str, Any]) -> dict[str, str]:
+    """Return only source-derived values that can be compared by a stable key."""
+    values: dict[str, str] = {}
+    for item in source_inventory.get("api_surfaces", []):
+        if not isinstance(item, dict):
             continue
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            for field in (
-                "name",
-                "service",
-                "service_id",
-                "handler",
-                "path",
-                "kind",
-                "evidence_path",
-            ):
-                val = item.get(field)
-                if isinstance(val, str) and val.strip():
-                    tokens.add(val.strip().lower())
-    return tokens
+        path = item.get("path") or item.get("endpoint")
+        method = item.get("method")
+        if isinstance(path, str) and path and isinstance(method, str) and method:
+            values[f"api:{path}"] = method.upper()
+    for item in source_inventory.get("configuration_facts", []):
+        if not isinstance(item, dict):
+            continue
+        key, value = item.get("fact_key"), item.get("value")
+        if isinstance(key, str) and key and isinstance(value, str) and value:
+            values[key] = value
+    return values
 
 
 @dataclass(frozen=True)
@@ -80,7 +68,7 @@ def resolve_source_docs_conflicts(
     docs_inventory: dict[str, Any],
 ) -> dict[str, Any]:
     """Resolve source/docs conflicts into resolved/deferred/flagged buckets."""
-    source_tokens = _to_token_set(source_inventory)
+    source_values = _source_values_by_fact_key(source_inventory)
     documents = docs_inventory.get("documents", [])
     if not isinstance(documents, list):
         documents = []
@@ -92,10 +80,7 @@ def resolve_source_docs_conflicts(
         path = str(doc.get("path", "unknown"))
         conflict_level = str(doc.get("conflict_level", "aligned")).lower()
         stale_refs = [str(v) for v in doc.get("stale_references", []) if isinstance(v, str)]
-        conflicting_claims = [
-            str(v) for v in doc.get("conflicting_claims", []) if isinstance(v, str)
-        ]
-        doc_type = str(doc.get("doc_type", "overview")).lower()
+        fact_conflicts = [v for v in doc.get("fact_conflicts", []) if isinstance(v, dict)]
 
         if stale_refs:
             items.append(
@@ -108,42 +93,30 @@ def resolve_source_docs_conflicts(
                     evidence=stale_refs,
                 )
             )
-        if conflicting_claims:
-            items.append(
-                ConflictItem(
-                    doc_path=path,
-                    reason_code=SOURCE_DOC_MISMATCH,
-                    status="deferred",
-                    classification="待确认",
-                    message="Doc claims conflict with current source inventory facts.",
-                    evidence=conflicting_claims,
-                )
-            )
-
-        # Unsupported / missing confirmation checks for planning/historical docs.
-        if doc_type in {"planning", "changelog"} and conflict_level in {"stale", "conflicting"}:
-            items.append(
-                ConflictItem(
-                    doc_path=path,
-                    reason_code=UNSUPPORTED_DOC_CLAIM,
-                    status="flagged",
-                    classification="historical",
-                    message="Historical/planning claim is not suitable as current implementation fact.",
-                    evidence=conflicting_claims or stale_refs or [path],
-                )
-            )
-
-        # Feature claim without source confirmation.
-        for claim in conflicting_claims:
-            if claim.lower() not in source_tokens:
+        # Only a structured, same-key comparison can establish a factual
+        # contradiction.  Legacy string claims are deliberately informational:
+        # they do not prove which source fact they compete with.
+        for claim in fact_conflicts:
+            fact_key = claim.get("fact_key")
+            source_value = claim.get("source_value")
+            doc_value = claim.get("doc_value")
+            if not all(isinstance(value, str) and value.strip() for value in (fact_key, source_value, doc_value)):
+                continue
+            authoritative_value = source_values.get(fact_key.strip())
+            if authoritative_value != source_value.strip():
+                continue
+            if authoritative_value != doc_value.strip():
                 items.append(
                     ConflictItem(
                         doc_path=path,
-                        reason_code=MISSING_SOURCE_CONFIRMATION,
+                        reason_code=SOURCE_DOC_MISMATCH,
                         status="deferred",
                         classification="待确认",
-                        message="Doc feature claim has no source confirmation.",
-                        evidence=[claim],
+                        message="Explicit documentation and source values disagree for the same fact key.",
+                        evidence=[
+                            f"{fact_key} source={authoritative_value}",
+                            f"{fact_key} documentation={doc_value}",
+                        ],
                     )
                 )
 

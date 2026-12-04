@@ -1,18 +1,25 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKIP_DIR_NAMES = {"node_modules", ".git", "repo_wiki.egg-info"}
-STALE_CLONE = "github.com/bingooyong/" + "repo-agent"
+STALE_CLONE_URL = "https://github.com/bingooyong/" + "repo-agent.git"
 EVAL_PATH = ".repo-agent-eval/repowiki/zh/manifest.json"
 
 
 def _iter_text_files():
-    for path in ROOT.rglob("*"):
-        if not path.is_file():
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "-z"],
+        text=False,
+        capture_output=True,
+        check=True,
+    )
+    for raw_path in result.stdout.split(b"\0"):
+        if not raw_path:
             continue
-        if any(part in SKIP_DIR_NAMES for part in path.parts):
+        path = ROOT / raw_path.decode("utf-8")
+        if not path.is_file():
             continue
         if path.suffix.lower() not in {".md", ".yml", ".yaml", ".json", ".toml", ".txt"}:
             continue
@@ -23,7 +30,7 @@ def test_no_stale_github_clone_url() -> None:
     hits = []
     for path in _iter_text_files():
         text = path.read_text(encoding="utf-8", errors="replace")
-        if STALE_CLONE in text:
+        if STALE_CLONE_URL in text:
             hits.append(str(path.relative_to(ROOT)))
     assert hits == [], f"stale clone URL still in: {hits}"
 

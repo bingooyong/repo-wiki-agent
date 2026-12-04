@@ -222,8 +222,10 @@ def build_quality_summary(
         low_confidence_page_count=low_confidence_pages,
         uncertainty_page_count=uncertainty_pages,
         rejected_page_count=rejected_page_count,
+        scratch_target_count=totals["scratch_target_count"],
+        out_of_bounds_target_count=totals["out_of_bounds_target_count"],
+        missing_target_count=totals["missing_target_count"],
         hard_citation_codes=codes,
-        **totals,
     )
     return summary
 
@@ -252,8 +254,9 @@ def release_risk_decision(
     forged ``low`` cannot mask invalid citation targets. Absent/empty summaries use
     the documented legacy rule: ``high`` only with HARD citation codes, else ``medium``.
     """
-    summary = payload.get("quality_summary")
-    present = isinstance(summary, dict) and bool(summary)
+    summary_value = payload.get("quality_summary")
+    summary: Mapping[str, Any] = summary_value if isinstance(summary_value, dict) else {}
+    present = bool(summary)
     recorded_codes = list(summary.get("hard_citation_codes") or []) if present else []
     codes = filter_citation_hard_codes([*recorded_codes, *(hard_citation_codes or [])])
     if not present:

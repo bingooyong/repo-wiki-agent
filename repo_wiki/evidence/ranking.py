@@ -350,7 +350,7 @@ def rank_evidence_for_page(
 
     # Convert to EvidenceCandidate objects
     results: list[EvidenceCandidate] = []
-    for rank, (score, _, span, signals) in enumerate(candidates[: MIN_CANDIDATES_PER_PAGE * 2]):
+    for rank, (score, _, span, signals) in enumerate(candidates):
         results.append(
             EvidenceCandidate(
                 evidence_id=int(getattr(span, "id", 0) or 0),
@@ -361,7 +361,7 @@ def rank_evidence_for_page(
             )
         )
 
-    return results[:MIN_CANDIDATES_PER_PAGE]
+    return filter_ranked_candidates_by_ownership(page, results)[:MIN_CANDIDATES_PER_PAGE]
 
 
 def _infer_service_name_from_page(page: WikiPagePlan) -> str | None:
@@ -371,9 +371,11 @@ def _infer_service_name_from_page(page: WikiPagePlan) -> str | None:
     sr = page.source_requirements
     if sr and sr.modules:
         preferred = [m for m in sr.modules if "service" in m.lower()]
-        if preferred:
+        if len(sr.modules) == 1 and preferred:
             return preferred[0]
-        return sr.modules[0]
+        if len(sr.modules) == 1:
+            return sr.modules[0]
+        return None
     lowered = page.page_id.lower()
     if "-service" in lowered:
         idx = lowered.find("-service")
@@ -419,6 +421,9 @@ def _within_evidence_roots(file_path: str, roots: list[str]) -> bool:
         else:
             if r in parts:
                 return True
+            # A logical "auth-service" can be physically organized as src/auth/service.py.
+            if r.endswith("-service") and r.removesuffix("-service") in parts[:-1]:
+                return True
             if any(
                 part == r or part.startswith(r + "-") or part.startswith(r + "_")
                 for part in parts[:-1]
@@ -437,19 +442,17 @@ def filter_ranked_candidates_by_ownership(
         is_inventory_service,
     )
 
+    roots = _evidence_roots_for_non_service_page(page)
+    if roots:
+        candidates = [
+            c for c in candidates if _within_evidence_roots(c.span.file_path, roots)
+        ]
     service_name = _infer_service_name_from_page(page)
     if not service_name or "/" in service_name:
         # D7: non-service pages (API_REFERENCE/DATA_MODELS/ARCHITECTURE without a
         # service name, or whose "service" is really a module path) still get
         # root-scoped ownership when roots are declared.
-        roots = _evidence_roots_for_non_service_page(page)
-        if not roots:
-            return candidates
-        return [
-            candidate
-            for candidate in candidates
-            if _within_evidence_roots(candidate.span.file_path, roots)
-        ]
+        return candidates
 
     module_paths: list[str] = []
     if page.source_requirements and page.source_requirements.modules:

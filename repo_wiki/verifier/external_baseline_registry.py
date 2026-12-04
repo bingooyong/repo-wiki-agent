@@ -109,9 +109,11 @@ def collect_knowledge_stats(root: Path) -> dict[str, Any]:
         module_dir, doc = found[0].parent, found[1]
         for card_type in (doc.get("kk_cards") or {}):
             card_type_counts[card_type] = card_type_counts.get(card_type, 0) + 1
-            bucket = repo_card_counts if card_type in REPO_CARD_TYPES else module_card_counts
+            declared_repo_cards = doc.get("kk_repo_cards") or []
+            is_repo_card = card_type in declared_repo_cards or card_type in REPO_CARD_TYPES
+            bucket = repo_card_counts if is_repo_card else module_card_counts
             bucket[card_type] = bucket.get(card_type, 0) + 1
-            filename = CARD_FILENAMES.get(card_type)
+            filename = CARD_FILENAMES.get(card_type, f"{card_type}.md" if is_repo_card else None)
             if filename and not (module_dir / filename).exists():
                 missing_card_files.append(f"{module_id}/{filename}")
 
@@ -164,6 +166,10 @@ def collect_longform_stats(root: Path) -> dict[str, Any]:
     meta_path = root / "meta" / "repowiki-metadata.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
     catalogs = meta.get("wiki_catalogs") or []
+    wiki_repo = meta.get("wiki_repo") or {}
+    extensions = wiki_repo.get("extend_info") or {}
+    if isinstance(extensions, str):
+        extensions = json.loads(extensions)
     page_count = len(pages)
     return {
         "page_count": page_count,
@@ -173,7 +179,9 @@ def collect_longform_stats(root: Path) -> dict[str, Any]:
         "knowledge_relation_count": len(meta.get("knowledge_relations") or []),
         "progress_status": (meta.get("wiki_repo") or {}).get("progress_status"),
         "present_status": (meta.get("wiki_repo") or {}).get("wiki_present_status"),
-        "commit": (meta.get("wiki_repo") or {}).get("last_commit_id"),
+        "commit": wiki_repo.get("last_commit_id"),
+        "exported_at": wiki_repo.get("gmt_modified"),
+        "branch": extensions.get("branch") if isinstance(extensions, dict) else None,
         "top_level_entries": sorted(p.name for p in content.iterdir()) if content.is_dir() else [],
         "mermaid_coverage": round(mermaid / page_count, 4) if page_count else None,
         "cite_block_coverage": round(cite / page_count, 4) if page_count else None,
@@ -201,6 +209,8 @@ def refresh_entry(entry: dict[str, Any], root: Path) -> dict[str, Any]:
     refreshed["content_hash"] = fingerprint
     refreshed["file_count"] = file_count
     refreshed["stats"] = collect_stats(entry["kind"], root)
+    for field in ("commit", "branch", "exported_at"):
+        refreshed[field] = refreshed["stats"].get(field)
     return refreshed
 
 
@@ -235,6 +245,9 @@ def verify_entry(entry: dict[str, Any], root: Path) -> dict[str, Any]:
 
     stats = collect_stats(entry["kind"], root)
     result["stats"] = stats
+    for field in ("commit", "branch", "exported_at"):
+        if entry.get(field) != stats.get(field):
+            result["mismatches"].append(f"{field} mismatch against export metadata")
     if stats != entry.get("stats"):
         result["mismatches"].append("stats mismatch against registry")
     if result["mismatches"]:

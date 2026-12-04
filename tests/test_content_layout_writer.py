@@ -55,6 +55,9 @@ class TestGetTaxonomyCategory:
     def test_security(self):
         assert get_taxonomy_category("docs/08-security.md") == "安全合规"
 
+    def test_testing_quality(self):
+        assert get_taxonomy_category("docs/pages/testing-quality/quality-gates.md") == "测试与质量"
+
     def test_frontend(self):
         assert get_taxonomy_category("docs/pages/frontend/app-shell.md") == "前端应用"
 
@@ -242,6 +245,26 @@ class TestWriteQoderLikeContent:
         assert "数据模型/核心数据模型/核心数据模型.md" in written
         assert "Python服务/文档解析服务/文档解析服务.md" in written
 
+    def test_write_markdown_pages_deduplicates_colliding_display_names(self, tmp_path):
+        profile = EvalOutputProfile(
+            name="qoder-like",
+            root=str(tmp_path / ".repo-agent-eval"),
+            create_subdirs=True,
+            content_subdir="content",
+        )
+        writer = ContentLayoutWriter(profile, "test-run")
+
+        written, _ = writer.write_markdown_pages(
+            [
+                ("docs/pages/api/alpha.md", "# 同名 API\n"),
+                ("docs/pages/api/beta.md", "# 同名 API\n"),
+            ]
+        )
+
+        assert len(written) == 2
+        assert len(set(written)) == 2
+        assert all((writer.content_dir / path).is_file() for path in written)
+
     def test_write_markdown_pages_filters_by_manifest_plan(self, tmp_path):
         profile = EvalOutputProfile(
             name="qoder-like",
@@ -365,6 +388,7 @@ class TestWriteQoderLikeContent:
             ("docs/pages/api/api-overview.md", "# API参考\n"),
             ("docs/pages/deployment/deployment-overview.md", "# 部署运维\n"),
             ("docs/pages/development/development-guide.md", "# 开发指南\n"),
+            ("docs/pages/testing-quality/testing-quality.md", "# 测试与质量\n"),
             ("docs/pages/security/security-overview.md", "# 安全合规\n"),
             ("docs/pages/troubleshooting/troubleshooting-overview.md", "# 故障排除\n"),
         ]

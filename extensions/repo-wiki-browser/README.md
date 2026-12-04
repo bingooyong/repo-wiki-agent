@@ -9,7 +9,7 @@ A VS Code extension for browsing repo-wiki READY wiki outputs from a dedicated A
 3. **生成并发布 Wiki**：在目标仓库执行 `uv run repo-wiki init`、`index`、`generate --profile qoder-like --output .repo-agent-eval`。候选 run 产出在 `.repo-agent-eval/runs/<run>/repowiki/zh/**`；通过门禁后发布到 `.repo-agent-eval/repowiki/zh/content` 与 `.repo-agent-eval/repowiki/zh/meta`。
 4. **安装本插件**：VSIX「Install from VSIX」，或在本目录 `npm run compile` + `vsce package`。
 5. **浏览**：用编辑器打开该目标仓库 → 活动栏 **Repo Wiki** → 侧栏点文档打开 Markdown 预览。
-6. **更新 Wiki**：侧栏「更新 Wiki」或命令 `Repo Wiki: Update Wiki`，默认终端命令为 `uv run repo-wiki generate --profile qoder-like`（可在设置 `repoWikiBrowser.generateCommand` 修改）。
+6. **更新 Wiki**：侧栏「更新 Wiki」或命令 `Repo Wiki: Update Wiki`，默认终端命令为 `uv run repo-wiki generate --profile qoder-like --output .repo-agent-eval`（可在设置 `repoWikiBrowser.generateCommand` 修改）。
 
 **完整步骤与说明（中英）**：[docs/operations/installation-and-vscode-extension.md](../../docs/operations/installation-and-vscode-extension.md) 开头的「中文：安装、生成 Wiki、安装插件与更新」一节。
 
@@ -37,7 +37,8 @@ A VS Code extension for browsing repo-wiki READY wiki outputs from a dedicated A
   - `Repo Wiki: Open Wiki Viewer` - Opens the wiki overview
   - `Repo Wiki: Refresh Wiki Tree` - Refreshes the navigation tree
   - `Repo Wiki: Run Verification (--ci)` - Runs `repo-wiki verify --ci`
-  - `Repo Wiki: Update Wiki` - Runs the configured generate/regenerate command with short-lived LLM environment injection (default: `uv run repo-wiki generate --profile qoder-like`; see **CLI environment** below)
+  - `Repo Wiki: Update Wiki` - Runs the configured generate/regenerate command with short-lived LLM environment injection (default: `uv run repo-wiki generate --profile qoder-like --output .repo-agent-eval`; see **CLI environment** below)
+  - `Repo Wiki: Release Publish READY` - Publishes a verified candidate to `.repo-agent-eval/repowiki/zh`.
   - `Repo Wiki: Sync Wiki` - Runs `repo-wiki sync`
   - `Repo Wiki: Configure LLM Settings` - Sets the source strategy plus optional provider/model/base URL/API key environment variable name in VS Code settings
   - `Repo Wiki: Set LLM API Key` - Stores the actual API key in VS Code SecretStorage
@@ -96,7 +97,7 @@ Visual workflow:
    - `repoWikiBrowser.llm.apiKeyEnv` → environment variable name for the real key; empty falls back to `REPO_WIKI_LLM_API_KEY`
 5. Click **Set Key** or run `Repo Wiki: Set LLM API Key`. The real key is saved in VS Code SecretStorage under the extension account, not in settings or YAML.
 6. Click **Test** or run `Repo Wiki: Test LLM Configuration`. The extension runs `repo-wiki config --ci` with the same environment injection, captures stdout/stderr, redacts defensively, and shows OK/FAIL plus provider/model/base URL/key-present status.
-7. Click **Update Wiki**. The visible terminal command remains the configured generate command; any selected short-lived LLM values are injected through `createTerminal({ env })` for that terminal session.
+7. Click **Update Wiki**. The sidebar distinguishes missing generation, missing strict verification, verified-but-unpublished candidates, non-READY releases, and empty navigation. The visible command remains the configured generate command, with short-lived LLM values injected into that terminal session.
 
 Source strategies:
 
@@ -176,6 +177,7 @@ The extension integrates with:
 - Git drift detection depends on manifest `wiki_git_commit` / `target_git_commit` and local git history availability.
 - The language selector is currently UI state only; content localization depends on generated wiki files.
 - If no READY release manifest with `navigation_tree` is found at `.repo-agent-eval/repowiki/zh/manifest.json`, the sidebar only shows generation guidance.
+- A `run` is a process artifact, `strict verify` decides whether it is a publishable candidate, and `release` is the READY browsing surface. The plugin reads only the published manifest and sidecars.
 - Mermaid blocks are rendered by VS Code Markdown preview from published release content files (`repowiki/zh/content/**`).
 
 ## Future Enhancements
