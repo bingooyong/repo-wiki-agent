@@ -101,6 +101,10 @@ repo-wiki release-publish --output .repo-agent-eval
 
 如果只生成 run 目录但未执行 `release-publish`，插件可能看不到可浏览 Wiki。
 
+这里的 `run` 是生成过程产物，`strict verify` 判定候选质量，`release` 是 READY
+稳定发布面；插件只读取 `.repo-agent-eval/repowiki/zh/manifest.json` 及其发布内容，不会
+回退扫描 run 目录或 `docs/`。
+
 ## Codex 插件
 
 仓库包含 skills-only 的 `repo-wiki` Codex 插件。它复用当前 Python 环境中的
