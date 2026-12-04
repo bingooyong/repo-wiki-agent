@@ -671,27 +671,36 @@ class RuleFirstPlanner:
 
     def _generate_data_model_pages(self) -> None:
         """Generate Qoder-like data model pages without raw DTO/entity dumps."""
+        product_models = [
+            model
+            for model in self.snapshot.data_models
+            if is_product_source_path(model.file_path)
+            and (
+                (module := self._module_by_name(model.module)) is None
+                or self._is_product_module(module)
+            )
+        ]
         self._add_page(
             page_id=self._make_page_id("data-models-overview", WikiTaxonomyCategory.DATA_MODELS),
             title="数据模型",
             category=WikiTaxonomyCategory.DATA_MODELS,
             parent=None,
             source_requirements=SourceRequirement(
-                data_models=[dm.name for dm in self.snapshot.data_models]
+                data_models=[dm.name for dm in product_models]
             ),
             sort_order=0,
             tags=["models", "schemas"],
         )
 
         by_module: dict[str, list] = {}
-        for dm in self.snapshot.data_models:
+        for dm in product_models:
             if dm.module not in by_module:
                 by_module[dm.module] = []
             by_module[dm.module].append(dm)
 
         core_names = [
             model.name
-            for model in self.snapshot.data_models
+            for model in product_models
             if any(
                 token in model.name.lower()
                 for token in ["entity", "apiatom", "contract", "workflow", "audit", "execution"]
@@ -712,7 +721,7 @@ class RuleFirstPlanner:
             category=WikiTaxonomyCategory.DATA_MODELS,
             parent="data-models-overview",
             source_requirements=SourceRequirement(
-                data_models=[dm.name for dm in self.snapshot.data_models]
+                data_models=[dm.name for dm in product_models]
             ),
             sort_order=11,
             tags=["models", "service-models"],

@@ -8,6 +8,12 @@ from repo_wiki.core.contracts import RepositorySnapshot
 from repo_wiki.generator.io import ensure_dir, read_yamlish, write_yamlish
 
 _EXCLUDED_SOURCE_OF_TRUTH_PATH_PARTS = {
+    ".trellis",
+    ".omx",
+    ".agents",
+    ".qoder",
+    ".repo-agent-eval",
+    ".repo-wiki",
     "node_modules",
     "tests",
     "examples",
@@ -47,6 +53,12 @@ def is_product_source_path(path: str) -> bool:
 
 _NON_PRODUCT_WIKI_PATH_PARTS = frozenset(
     {
+        ".trellis",
+        ".omx",
+        ".agents",
+        ".qoder",
+        ".repo-agent-eval",
+        ".repo-wiki",
         "tests",
         "test",
         "docs",

@@ -9,6 +9,7 @@ from repo_wiki.knowledge_plan import attach_fingerprint, dump_plan_yaml, generat
 from repo_wiki.orchestration import release_meta_schema as rms
 from repo_wiki.scanner.docs_scanner import (
     DocumentationScanner,
+    is_init_generated_doc,
     scan_repository_docs_inventory,
     write_docs_inventory_json,
 )
@@ -151,6 +152,17 @@ def test_docs_scanner_accepts_generated_knowledge_plan_filter(tmp_path: Path) ->
     assert "docs/excluded-allowlisted.md" not in docs_by_path
     assert "notes/disallowed.md" not in docs_by_path
     assert inv["scanner"]["docs_filter_active"] is True
+
+
+def test_generated_module_docs_require_context_strategy_and_retrieval_chunks() -> None:
+    path = "docs/modules/scanner.md"
+    ordinary_module_doc = "# Module: scanner\n\nUser-maintained module documentation.\n"
+    generated_module_doc = (
+        "# Module: scanner\n\n## Context Strategy\n\n### Retrieval Chunks\n"
+    )
+
+    assert is_init_generated_doc(path, ordinary_module_doc) is False
+    assert is_init_generated_doc(path, generated_module_doc) is True
 
 
 def test_docs_scan_filter_allowlist_limits_and_includes_extra_docs(tmp_path: Path) -> None:

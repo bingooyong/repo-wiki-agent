@@ -252,6 +252,9 @@ class RepositoryScanner:
             return False
 
         generated_dirs = {
+            ".trellis",
+            ".omx",
+            ".agents",
             ".qoder",
             ".repo-agent-eval",
             ".repo-wiki",
