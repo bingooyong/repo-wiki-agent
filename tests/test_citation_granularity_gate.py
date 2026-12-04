@@ -356,6 +356,16 @@ class TestPageContractWiring:
         assert "待确认（本节无直接证据）" in unrelated_part
         assert "file://" not in unrelated_part
 
+    def test_section_cite_selects_only_the_named_source_range(self, tmp_path):
+        candidates = [
+            _candidate(_span("src/billing/service.py", "lookup", 1, 3)),
+            _candidate(_span("src/billing/service.py", "settle", 10, 15)),
+        ]
+        match = _service(tmp_path)._match_section_candidates
+        assert match("结算", "结算完成。<cite>src/billing/service.py:12-14</cite>", candidates) == candidates[1:]
+        assert match("结算", "结算完成。<cite>src/billing/service.py:14-18</cite>", candidates) == []
+        assert match("集成", "文中只提到 microservices。", candidates) == []
+
     def test_mermaid_blocks_get_diagram_sources(self, tmp_path):
         markdown = (
             "# Billing Service\n\n## 架构\n\n"

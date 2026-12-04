@@ -2014,19 +2014,43 @@ class RepoWikiService:
             _normalize_for_matching,
         )
 
+        from repo_wiki.evidence.citation_renderer import normalize_citation_ref
+        from repo_wiki.verifier.citation_fact_coverage import extract_citation_refs_with_lines
+
+        explicit_ranges: dict[str, list[tuple[int, int]]] = {}
+        for ref in extract_citation_refs_with_lines(body):
+            location = normalize_citation_ref(ref.raw, self.root)
+            match = re.fullmatch(r"(.+?):(\d+)(?:-(\d+))?(?:\s*\([^)]*\))?", location)
+            if match:
+                first = int(match[2])
+                last = int(match[3] or match[2])
+                explicit_ranges.setdefault(match[1], []).append((first, last))
+
+        # A cite names a specific span. Its filename must not also select other
+        # definitions in the same file. Evaluate prose independently of citation markup.
+        if explicit_ranges:
+            return [
+                candidate
+                for candidate in candidates
+                if any(
+                    candidate.span.line_start <= start <= end <= candidate.span.line_end
+                    for start, end in explicit_ranges.get(candidate.span.file_path, [])
+                )
+            ][:3]
+
         text_norm = _normalize_for_matching(f"{heading}\n{body}")
         heading_tokens = {t for t in _normalize_for_matching(heading).split() if len(t) >= 4}
         matched: list[Any] = []
         for candidate in candidates:
             span = candidate.span
             symbol = _normalize_for_matching(str(span.symbol or ""))
-            stem = Path(str(span.file_path).replace("\\", "/")).stem.lower()
-            strong = bool(symbol and len(symbol) >= 4 and symbol in text_norm)
-            if not strong:
-                strong = bool(stem and len(stem) >= 4 and stem in text_norm)
+            stem = _normalize_for_matching(Path(str(span.file_path)).stem)
+            strong = any(
+                len(term) >= 4 and re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text_norm)
+                for term in (symbol, stem)
+            )
             if not strong and heading_tokens:
-                span_keywords = _extract_keywords_from_span(span)
-                strong = len(heading_tokens & span_keywords) >= 2
+                strong = len(heading_tokens & _extract_keywords_from_span(span)) >= 2
             if strong:
                 matched.append(candidate)
         return matched[:3]
