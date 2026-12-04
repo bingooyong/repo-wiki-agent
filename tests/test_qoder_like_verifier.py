@@ -1198,6 +1198,32 @@ class TestG005SecondRoundVerifierClosure:
         assert "QODER_REQUIRED_INVENTORY_MISSING" in hard_codes
         assert "QODER_CONFLICT_ARTIFACT_MISSING" in hard_codes
 
+    def test_empty_declared_inventory_is_not_treated_as_missing(self, tmp_path):
+        """A scanned empty category is truthful; an absent category remains a hard failure."""
+        run_dir, _, meta_dir = self._write_complete_run(tmp_path)
+        for path in meta_dir.glob("*inventory*.json"):
+            path.unlink()
+        (meta_dir / "service-registry.json").unlink()
+        (meta_dir / "source-inventory.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "repo_agent.source_inventory/1.0",
+                    "services": [],
+                    "api_surfaces": [],
+                    "data_models": [],
+                    "runtime_entrypoints": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        verifier = QoderLikeVerifierService(run_dir, strict=True)
+        facts = verifier._check_qoder_critical_false_facts()
+        owners = verifier._check_qoder_owner_inventory_coverage()
+
+        assert facts.status == "PASS"
+        assert owners.status == "PASS"
+
     def test_fact_conflicts_without_canonical_source_docs_report_fails(self, tmp_path):
         run_dir, _, meta_dir = self._write_complete_run(tmp_path)
         (meta_dir / "source-docs-conflicts.json").unlink()

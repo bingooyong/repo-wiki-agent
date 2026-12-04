@@ -130,6 +130,7 @@ def test_qoder_like_generation_emits_quality_registry_and_conflict_artifacts(
 
     assert registry_paths == set(content_pages)
     assert quality_paths == set(content_pages)
+    assert "pages" not in quality_report
     assert all(p["page_id"] and p["stable_page_id"] for p in page_registry["pages"])
     assert {p["generation_mode"] for p in page_registry["pages"]} == {"fallback"}
     assert {p["quality_state"] for p in page_registry["pages"]} == {"DEGRADED"}
@@ -149,10 +150,14 @@ def test_qoder_like_generation_emits_quality_registry_and_conflict_artifacts(
     assert (meta_dir / "source-docs-conflicts.json").exists()
     assert conflict_report["resolved_items"] == []
     assert "resolved_count" in conflict_report["summary"]
-    assert (meta_dir / "source-inventory.json").exists()
+    source_inventory = json.loads((meta_dir / "source-inventory.json").read_text(encoding="utf-8"))
+    assert source_inventory["runtime_entrypoints"] == []
     assert (meta_dir / "docs-inventory.json").exists()
 
     manifest = json.loads(Path(result["manifest_path"]).read_text(encoding="utf-8"))
+    assert manifest["candidate_repowiki_zh_root"].endswith(
+        "/.repo-agent-eval/runs/run-g005/repowiki/zh"
+    )
     manifest_paths = {item["path"] for item in manifest["files"]}
     assert "repowiki/zh/meta/page-registry.json" in manifest_paths
     assert "repowiki/zh/meta/evidence-index.json" in manifest_paths

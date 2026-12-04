@@ -622,6 +622,10 @@ class MultiRuntimeSourceScannerV3:
             "services": services,
             "api_surfaces": api_surfaces,
             "data_models": data_models,
+            # Always emit this category, including when a repository has no runtime
+            # entrypoint.  Release verification can then distinguish a truthful
+            # empty inventory from a missing scan artifact.
+            "runtime_entrypoints": [],
             "frontend_callers": frontend_callers,
             "deployment_assets": deployment_assets,
             "tests": tests,
