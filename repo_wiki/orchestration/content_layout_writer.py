@@ -844,17 +844,17 @@ class ContentLayoutWriter:
                 paths[source] = _dedupe_relative_path(section / path.name, used, source)
 
         overview_source = None
-        routes = []
+        routes: list[dict[str, Any]] = []
         if plan is not None:
             by_id = {page.page_id: page for page in plan.pages if page.output_path in paths}
             overview = by_id.get("project-overview")
             overview_source = overview.output_path if overview else None
-            for route in plan.reading_paths:
-                steps = [by_id[step] for step in route.page_ids if step in by_id]
+            for reading_path in plan.reading_paths:
+                steps = [by_id[step] for step in reading_path.page_ids if step in by_id]
                 if steps:
                     routes.append(
                         {
-                            "title": route.title,
+                            "title": reading_path.title,
                             "steps": [
                                 {
                                     "page_id": step.page_id,

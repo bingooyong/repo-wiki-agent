@@ -41,8 +41,24 @@ def test_reading_routes_resolve_after_planning_and_layout(tmp_path):
     assert checks._check_qoder_file_refs().status == "PASS"
     assert checks._check_qoder_ia_paths().status == "PASS"
     troubles = [p for p in plan.pages if p.category == WikiTaxonomyCategory.TROUBLESHOOTING]
-    assert troubles
+    assert [page.page_id for page in troubles if not page.parent] == ["troubleshooting-overview"]
     assert len({page.output_path for page in troubles}) == len(troubles)
+
+
+def test_legacy_troubleshooting_root_is_normalized_with_its_children(tmp_path):
+    service = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": str(tmp_path)}}))
+    plan = service._build_qoder_like_page_plan(RepositoryScanner(service.config).scan())
+    root = plan.page_by_id("troubleshooting-overview")
+    legacy = root.model_copy(update={"page_id": "troubleshooting-maintenance-overview"})
+    child = next(page for page in plan.pages if page.parent == root.page_id)
+    child = child.model_copy(update={"parent": legacy.page_id})
+    for roots in [[legacy], [legacy, root]]:
+        normalized = service._normalize_qoder_like_plan(
+            plan.model_copy(update={"pages": [*roots, child]}), minimum_pages=0
+        )
+        assert normalized.page_by_id(legacy.page_id) is None
+        assert normalized.page_by_id(root.page_id).output_path == root.output_path
+        assert normalized.page_by_id(child.page_id).parent == root.page_id
 
 
 def test_old_plan_receives_api_contract():

@@ -455,7 +455,7 @@ class RepoWikiService:
 
         info("stage compose started")
         stage.start("compose")
-        writer = ContentLayoutWriter(profile=eval_profile, run_id=run_id)
+        writer = ContentLayoutWriter(profile=eval_profile, run_id=run_id, plan=plan)
         output_dir = writer.run_dir
         content_dir = writer.content_dir
         composition = asyncio.run(
@@ -578,6 +578,7 @@ class RepoWikiService:
                     "schema_version": "repo_agent.navigation/1.0",
                     "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     "navigation_tree": navigation_tree,
+                    "reading_paths": content_stats["reading_paths"],
                     "taxonomy_version": "qoder-like-zh/1.0",
                 },
                 ensure_ascii=False,
@@ -746,32 +747,33 @@ class RepoWikiService:
     ) -> Any:
         from repo_wiki.planner.llm_planner import _RebuildPlanner
         from repo_wiki.planner.schema import (
+            DEFAULT_READING_PATHS,
+            STABLE_IA_ROOTS,
             GenerationMode,
             SourceRequirement,
             WikiPagePlan,
-            WikiTaxonomyCategory,
         )
 
-        pages = list(plan.pages)
+        pages = []
+        legacy_id = "troubleshooting-maintenance-overview"
+        current_id = "troubleshooting-overview"
+        has_current = any(page.page_id == current_id for page in plan.pages)
+        for page in plan.pages:
+            if page.page_id == legacy_id:
+                if has_current:
+                    continue
+                page = page.model_copy(update={
+                    "page_id": current_id,
+                    "output_path": self._qoder_output_path_for(page.category, current_id),
+                })
+            if page.parent == legacy_id:
+                page = page.model_copy(update={"parent": current_id})
+            pages.append(page)
         pages = self._filter_qoder_like_pages(pages)
         page_ids = {p.page_id for p in pages}
 
-        required_roots: list[tuple[Any, str, str]] = [
-            (WikiTaxonomyCategory.PROJECT_OVERVIEW, "project-overview", "项目概述"),
-            (WikiTaxonomyCategory.ARCHITECTURE_DESIGN, "architecture-overview", "架构设计"),
-            (WikiTaxonomyCategory.CORE_SERVICES, "core-services-index", "核心服务"),
-            (WikiTaxonomyCategory.PYTHON_SERVICES, "python-services-index", "Python服务"),
-            (WikiTaxonomyCategory.FRONTEND_APPLICATIONS, "frontend-applications-index", "前端应用"),
-            (WikiTaxonomyCategory.DATA_MODELS, "data-models-overview", "数据模型"),
-            (WikiTaxonomyCategory.API_REFERENCE, "api-overview", "API参考"),
-            (WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS, "deployment-overview", "部署运维"),
-            (WikiTaxonomyCategory.DEVELOPMENT_GUIDE, "development-guide", "开发指南"),
-            (WikiTaxonomyCategory.SECURITY_COMPLIANCE, "security-overview", "安全合规"),
-            (
-                WikiTaxonomyCategory.TROUBLESHOOTING,
-                "troubleshooting-maintenance-overview",
-                "故障排除与维护",
-            ),
+        required_roots = [
+            (category, page_id, title) for page_id, title, category in STABLE_IA_ROOTS
         ]
         if not has_frontend_wiki_surface(getattr(snapshot, "modules", None)):
             required_roots = [
@@ -822,6 +824,9 @@ class RepoWikiService:
         max_pages = self._resolve_qoder_like_max_pages()
         if len(pages) > max_pages:
             required_page_ids = {row[1] for row in required_roots}
+            required_page_ids.update(
+                step for route in DEFAULT_READING_PATHS for step in route.page_ids
+            )
             pages = self._cap_qoder_like_pages(
                 pages=pages,
                 required_page_ids=required_page_ids,
@@ -884,6 +889,8 @@ class RepoWikiService:
         selected_ids: set[str] = set()
 
         for page in sorted(pages, key=lambda p: (p.sort_order, p.title)):
+            if len(selected) == max_pages:
+                break
             if page.page_id in required_page_ids and page.page_id not in selected_ids:
                 selected.append(page)
                 selected_ids.add(page.page_id)
@@ -983,6 +990,7 @@ class RepoWikiService:
             WikiTaxonomyCategory.API_REFERENCE: "docs/pages/api",
             WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS: "docs/pages/deployment",
             WikiTaxonomyCategory.DEVELOPMENT_GUIDE: "docs/pages/development",
+            WikiTaxonomyCategory.TESTING_QUALITY: "docs/pages/quality",
             WikiTaxonomyCategory.SECURITY_COMPLIANCE: "docs/pages/security",
             WikiTaxonomyCategory.TROUBLESHOOTING: "docs/pages/troubleshooting",
         }
@@ -1894,14 +1902,6 @@ class RepoWikiService:
                 toc_lines.append(f"{idx}. {heading}")
             content = "\n".join([content, "", *toc_lines]).strip()
 
-        if self._count_prose_chars(content) < 260:
-            content += (
-                "\n\n## 正文\n\n"
-                f"{page.title} 页面基于仓库扫描、页面规划与证据绑定结果生成。"
-                "本页重点解释该主题在当前仓库中的职责、上下游依赖和实现边界，"
-                "并通过源码行号引用维持可追溯性。"
-            )
-
         is_api_like_page = (
             page.category == WikiTaxonomyCategory.API_REFERENCE
             or "api" in str(getattr(page, "output_path", "")).lower()
@@ -1945,29 +1945,30 @@ class RepoWikiService:
         is_api_page = page.category == WikiTaxonomyCategory.API_REFERENCE
         is_data_model_page = page.category == WikiTaxonomyCategory.DATA_MODELS
         needs_er_mermaid = is_data_model_page and not self._content_has_er_mermaid(content)
-        needs_any_mermaid = (add_mermaid or is_api_page) and not self._content_has_mermaid_fence(
-            content
-        )
-        if needs_er_mermaid or needs_any_mermaid:
-            if is_api_like_page and not self._evidence_backed_api_endpoints(
-                page, composition_context
-            ):
-                rendered_blocks = []
-            else:
-                rendered_blocks = self._build_mermaid_blocks_from_planner(
-                    page=page,
-                    binding=binding,
-                    composition_context=composition_context,
-                )
+        needs_mermaid = (
+            add_mermaid or page.diagram_requirements["required"]
+        ) and not self._content_has_mermaid_fence(content)
+        if needs_er_mermaid or needs_mermaid:
+            endpoints = self._evidence_backed_api_endpoints(page, composition_context)
+            models = getattr(composition_context, "models", [])
+            has_diagram_evidence = bool(binding and binding.candidates)
+            if is_api_page:
+                has_diagram_evidence = bool(endpoints)
+            if is_data_model_page:
+                has_diagram_evidence = bool(models)
+            blocks = (
+                self._build_mermaid_blocks_from_planner(page, binding, composition_context)
+                if has_diagram_evidence
+                else []
+            )
             if needs_er_mermaid:
-                er_blocks = [block for block in rendered_blocks if "erdiagram" in block.lower()]
-                content += "\n\n## 架构图\n\n" + (
-                    "\n\n".join(er_blocks) if er_blocks else self._build_minimal_mermaid_block(page)
-                )
-            elif rendered_blocks:
-                content += "\n\n## 架构图\n\n" + "\n\n".join(rendered_blocks)
-            else:
-                content += "\n\n## 架构图\n\n" + self._build_minimal_mermaid_block(page)
+                blocks = [block for block in blocks if "erdiagram" in block.lower()]
+            missing = (
+                "UNRESOLVED_API_FLOW：待确认调用链。"
+                if is_api_page
+                else "待确认：缺少绘图所需的源码证据。"
+            )
+            content += "\n\n## 架构图\n\n" + ("\n\n".join(blocks) if blocks else missing)
 
         from repo_wiki.evidence.citation_renderer import (
             PAGE_CITE_HEADING,
@@ -1996,9 +1997,6 @@ class RepoWikiService:
                     "待确认：本页证据不足（insufficient_evidence），未能绑定足够的源码证据；"
                     "正文中的实现细节均不得视为已验证事实，需补充证据后复核。"
                 )
-
-        content = self._strip_broken_local_markdown_links(content)
-        content = self._ensure_minimum_prose_density(content, page)
 
         return content.strip() + "\n"
 
@@ -2374,114 +2372,6 @@ class RepoWikiService:
         if headings:
             return headings[:10]
         return ["简介", "项目结构", "核心组件", "详细分析", "结论"]
-
-    def _build_minimal_mermaid_block(self, page: Any) -> str:
-        from repo_wiki.planner.schema import WikiTaxonomyCategory
-
-        if page.category == WikiTaxonomyCategory.API_REFERENCE:
-            return (
-                "```mermaid\n"
-                "flowchart TD\n"
-                '    A["UNRESOLVED_API_FLOW: 缺少可验证调用链证据"]\n'
-                '    A --> B["仅保留结构占位；不得视为已验证事实"]\n'
-                "```\n"
-            )
-        if page.category == WikiTaxonomyCategory.DATA_MODELS:
-            return (
-                "```mermaid\n"
-                "erDiagram\n"
-                "    CORE_ENTITY ||--o{ SERVICE_MODEL : maps_to\n"
-                "    CORE_ENTITY {\n"
-                "      string id\n"
-                "      string domain\n"
-                "    }\n"
-                "    SERVICE_MODEL {\n"
-                "      string service\n"
-                "      string version\n"
-                "    }\n"
-                "```\n"
-            )
-        return (
-            "```mermaid\n"
-            "flowchart TD\n"
-            "    A[仓库扫描] --> B[页面规划]\n"
-            "    B --> C[证据绑定]\n"
-            "    C --> D[LLM生成]\n"
-            "    D --> E[质量校验]\n"
-            "```\n"
-        )
-
-    def _count_prose_chars(self, content: str) -> int:
-        lines = content.splitlines()
-        prose_lines: list[str] = []
-        in_code = False
-        for line in lines:
-            stripped = line.strip()
-            if stripped.startswith("```"):
-                in_code = not in_code
-                continue
-            if in_code or not stripped:
-                continue
-            if (
-                stripped.startswith("#")
-                or stripped.startswith("-")
-                or stripped.startswith("*")
-                or stripped.startswith("|")
-            ):
-                continue
-            if re.match(r"^\d+\.\s+", stripped):
-                continue
-            prose_lines.append(stripped)
-        return len(" ".join(prose_lines))
-
-    def _strip_broken_local_markdown_links(self, content: str) -> str:
-        def replace(match: re.Match[str]) -> str:
-            full = match.group(0)
-            target = match.group(1).strip()
-            label_match = re.match(r"\[([^\]]+)\]", full)
-            label = label_match.group(1) if label_match else target
-            if target.startswith(("#", "http://", "https://", "mailto:")):
-                return full
-            if ":" in target and not target.startswith("."):
-                return full
-            if not self._is_safe_local_markdown_target(target):
-                return f"`{label}`"
-            try:
-                if (self.root / target).exists():
-                    return full
-            except OSError:
-                return f"`{label}`"
-            return f"`{label}`"
-
-        return self._LOCAL_LINK_PATTERN.sub(replace, content)
-
-    def _is_safe_local_markdown_target(self, target: str) -> bool:
-        if not target or len(target) > 240:
-            return False
-        if any(ch in target for ch in ("\n", "\r", "\0")):
-            return False
-        return True
-
-    def _ensure_minimum_prose_density(self, content: str, page: Any) -> str:
-        min_density = 0.34
-        prose = self._count_prose_chars(content)
-        total = max(len(content), 1)
-        if prose / total >= min_density:
-            return content
-
-        content += "\n\n## 阅读说明\n"
-        for _ in range(6):
-            if prose / total >= min_density:
-                break
-            paragraph = (
-                f"\n{page.title} 的阅读重点不是罗列文件，而是把源码证据、模块职责、调用边界和维护风险串联起来。"
-                "读者可以先查看目录确认主题范围，再根据源码引用定位实现位置，最后结合架构图或 schema 摘要判断变更影响。"
-                "如果页面来自 fallback 生成链路，它仍然保留证据绑定结果，但需要在后续优化中用真实 LLM 叙述替换保守说明。"
-            )
-            content += paragraph
-            prose = self._count_prose_chars(content)
-            total = max(len(content), 1)
-        return content
 
     def _resolve_llm_page_limit(self) -> int | None:
         """Optional smoke-test page limit for real-provider validation runs."""

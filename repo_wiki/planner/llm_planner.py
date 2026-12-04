@@ -174,9 +174,14 @@ Format: Title | Purpose | Audience
         new_pages: list[WikiPagePlan] = []
         sort_order = 1000  # Start after rule-first pages
 
+        seen = {(page.category, page.title.casefold()) for page in self.base_plan.pages}
         for category, category_suggestions in suggestions.items():
             for suggestion in category_suggestions:
-                page_id = self._make_unique_page_id(suggestion)
+                key = (category, suggestion.casefold())
+                if key in seen:
+                    continue
+                seen.add(key)
+                page_id = self._make_unique_page_id(suggestion, category)
                 page = WikiPagePlan(
                     page_id=page_id,
                     title=suggestion,
@@ -193,22 +198,17 @@ Format: Title | Purpose | Audience
 
         return new_pages
 
-    def _make_unique_page_id(self, title: str) -> str:
-        """Make a unique page ID from title."""
+    def _make_unique_page_id(self, title: str, category: WikiTaxonomyCategory) -> str:
+        import hashlib
         import re
 
-        base = title.lower().replace(" ", "-").replace("_", "-")
-        base = re.sub(r"[^a-z0-9-]", "", base)
-        base = re.sub(r"-+", "-", base).strip("-")
-
-        original = base
-        counter = 1
-        while base in self._added_page_ids:
-            base = f"{original}-{counter}"
-            counter += 1
-
-        self._added_page_ids.add(base)
-        return base
+        base = re.sub(r"[^\w]+", "-", title.casefold().replace("_", "-")).strip("-")
+        slug = base
+        if not base or base in self._added_page_ids or base.endswith("-2"):
+            digest = hashlib.sha256(f"{category.value}/{title}".encode()).hexdigest()[:12]
+            slug = f"{base or 'page'}-{digest}"
+        self._added_page_ids.add(slug)
+        return slug
 
     def _find_parent_for_category(self, category: WikiTaxonomyCategory) -> str | None:
         """Find the parent page for a category's index."""
@@ -220,6 +220,7 @@ Format: Title | Purpose | Audience
             WikiTaxonomyCategory.DATA_MODELS: "data-models-overview",
             WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS: "deployment-overview",
             WikiTaxonomyCategory.DEVELOPMENT_GUIDE: "development-guide",
+            WikiTaxonomyCategory.TESTING_QUALITY: "testing-quality",
             WikiTaxonomyCategory.SECURITY_COMPLIANCE: "security-overview",
             WikiTaxonomyCategory.TROUBLESHOOTING: "troubleshooting-overview",
         }
@@ -237,6 +238,7 @@ Format: Title | Purpose | Audience
             WikiTaxonomyCategory.API_REFERENCE: "docs/pages/api",
             WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS: "docs/pages/deployment",
             WikiTaxonomyCategory.DEVELOPMENT_GUIDE: "docs/pages/development",
+            WikiTaxonomyCategory.TESTING_QUALITY: "docs/pages/quality",
             WikiTaxonomyCategory.SECURITY_COMPLIANCE: "docs/pages/security",
             WikiTaxonomyCategory.TROUBLESHOOTING: "docs/pages/troubleshooting",
         }

@@ -161,18 +161,18 @@ class WikiPagePlan(BaseModel):
     estimated_tokens: int = Field(default=0, description="Estimated token cost for generation")
     tags: list[str] = Field(default_factory=list, description="Tags for categorization")
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def page_type(self) -> str:
         return page_type_for_category(self.category)
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def required_sections(self) -> list[str]:
         sections = get_heading_contract(self.page_type).sections
         return [s.heading_text for s in sections if s.required or self.page_type == "api"]
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def evidence_requirements(self) -> dict[str, object]:
         evidence = get_contract_for_page_type(PagePromptType(self.page_type)).evidence
@@ -184,7 +184,7 @@ class WikiPagePlan(BaseModel):
             "max_hallucination_ratio": evidence.max_hallucination_ratio,
         }
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def diagram_requirements(self) -> dict[str, object]:
         return {
@@ -198,7 +198,7 @@ class WikiPagePlan(BaseModel):
             "allow_unverified": False,
         }
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def fallback_policy(self) -> dict[str, object]:
         return {
@@ -224,7 +224,7 @@ class WikiPlanManifest(BaseModel):
     pages: list[WikiPagePlan] = Field(default_factory=list, description="All planned pages")
     navigation_tree: list[NavNode] = Field(default_factory=list, description="Navigation hierarchy")
 
-    @computed_field
+    @computed_field  # type: ignore[prop-decorator]
     @property
     def reading_paths(self) -> list[ReadingPath]:
         available = {page.page_id for page in self.pages}
