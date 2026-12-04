@@ -34,6 +34,12 @@ def _source_values_by_fact_key(source_inventory: dict[str, Any]) -> dict[str, st
         method = item.get("method")
         if isinstance(path, str) and path and isinstance(method, str) and method:
             values[f"api:{path}"] = method.upper()
+    for item in source_inventory.get("configuration_facts", []):
+        if not isinstance(item, dict):
+            continue
+        key, value = item.get("fact_key"), item.get("value")
+        if isinstance(key, str) and key and isinstance(value, str) and value:
+            values[key] = value
     return values
 
 

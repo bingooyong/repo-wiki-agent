@@ -14,6 +14,7 @@ import fnmatch
 import hashlib
 import json
 import re
+import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
@@ -228,6 +229,57 @@ def _safe_read(path: Path) -> str:
         return ""
 
 
+def extract_repository_configuration_facts(repo_root: Path) -> list[dict[str, str]]:
+    """Extract runtime requirements with a stable key and source-file evidence."""
+    facts: list[dict[str, str]] = []
+    pyproject = repo_root / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
+            requirement = project.get("requires-python") if isinstance(project, dict) else None
+            if isinstance(requirement, str) and requirement.strip():
+                facts.append(
+                    {
+                        "fact_key": "runtime:python",
+                        "value": requirement.strip(),
+                        "evidence_path": "pyproject.toml",
+                    }
+                )
+        except (OSError, tomllib.TOMLDecodeError):
+            pass
+    package_json = repo_root / "package.json"
+    if package_json.is_file():
+        try:
+            payload = json.loads(package_json.read_text(encoding="utf-8"))
+            engines = payload.get("engines", {}) if isinstance(payload, dict) else {}
+            requirement = engines.get("node") if isinstance(engines, dict) else None
+            if isinstance(requirement, str) and requirement.strip():
+                facts.append(
+                    {
+                        "fact_key": "runtime:node",
+                        "value": requirement.strip(),
+                        "evidence_path": "package.json",
+                    }
+                )
+        except (OSError, json.JSONDecodeError):
+            pass
+    return facts
+
+
+def _extract_document_runtime_facts(text: str) -> dict[str, str]:
+    facts: dict[str, str] = {}
+    for runtime, key in (("python", "runtime:python"), (r"node(?:\.js|js)?", "runtime:node")):
+        match = re.search(
+            rf"\b{runtime}\s*(?:version\s*)?(>=|==|~=|\^)?\s*(\d+(?:\.\d+){{1,2}}\+?)(?![\w.])",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            operator, version = match.groups()
+            facts[key] = (operator or (">=" if version.endswith("+") else "")) + version.rstrip("+")
+    return facts
+
+
 def _flatten_source_tokens(source_inventory: dict[str, Any]) -> tuple[set[str], set[str]]:
     names: set[str] = set()
     paths: set[str] = set()
@@ -365,8 +417,6 @@ def is_init_generated_doc(rel: str, text: str) -> bool:
     rel_n = _normalize_rel_path(rel)
     if INIT_STUB_MARKER in text:
         return True
-    if rel_n.startswith("docs/modules/") and text.startswith("# Module: "):
-        return "## Context Strategy" in text and "### Retrieval Chunks" in text
     if rel_n in _INIT_STUB_EXACT_PATHS or rel_n.startswith("docs/sections/"):
         return any(phrase in text for phrase in _INIT_STUB_PHRASES)
     return False
@@ -436,6 +486,7 @@ class _DocScanRecord:
     conflict_level: str
     stale_references: list[str]
     conflicting_claims: list[str]
+    fact_conflicts: list[dict[str, str]]
     content_sha256: str
     line_count: int
     last_modified: str
@@ -451,6 +502,7 @@ class _DocScanRecord:
             "conflict_level": self.conflict_level,
             "stale_references": self.stale_references,
             "conflicting_claims": self.conflicting_claims,
+            "fact_conflicts": self.fact_conflicts,
             "content_sha256": self.content_sha256,
             "line_count": self.line_count,
             "last_modified": self.last_modified,
@@ -554,6 +606,13 @@ class DocumentationScanner:
         persist_cache: bool = True,
     ) -> dict[str, Any]:
         _names, paths = _flatten_source_tokens(source_inventory)
+        source_facts = {
+            str(item.get("fact_key")): str(item.get("value"))
+            for item in source_inventory.get("configuration_facts", [])
+            if isinstance(item, dict)
+            and isinstance(item.get("fact_key"), str)
+            and isinstance(item.get("value"), str)
+        }
         active_filter = DocsScanFilter.from_plan(docs_filter)
         filter_fingerprint = active_filter.fingerprint() if active_filter is not None else ""
         previous = self._load_cache() if incremental else {}
@@ -620,9 +679,26 @@ class DocumentationScanner:
             # Real value conflicts must be supplied as structured same-key facts
             # to the conflict resolver; this scanner only establishes stale paths.
             conflicting_claims: list[str] = []
+            fact_conflicts = [
+                {
+                    "fact_key": key,
+                    "source_value": source_facts[key],
+                    "doc_value": value,
+                    "evidence_path": next(
+                        (
+                            str(item.get("evidence_path"))
+                            for item in source_inventory.get("configuration_facts", [])
+                            if isinstance(item, dict) and item.get("fact_key") == key
+                        ),
+                        "",
+                    ),
+                }
+                for key, value in _extract_document_runtime_facts(text).items()
+                if key in source_facts and source_facts[key] != value
+            ]
             freshness = max(0.0, 1.0 - (0.2 * len(stale_refs)))
 
-            if stale_refs or conflicting_claims:
+            if stale_refs or fact_conflicts:
                 conflict = "conflicting"
             elif freshness < 0.75:
                 conflict = "stale"
@@ -647,6 +723,7 @@ class DocumentationScanner:
                 conflict_level=conflict,
                 stale_references=stale_refs,
                 conflicting_claims=conflicting_claims,
+                fact_conflicts=fact_conflicts,
                 content_sha256=digest,
                 line_count=text.count("\n") + (1 if text else 0),
                 last_modified=datetime.fromtimestamp(doc.stat().st_mtime, tz=UTC).isoformat(),

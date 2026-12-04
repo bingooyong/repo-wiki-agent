@@ -21,6 +21,7 @@ from typing import Any
 from repo_wiki.core.config import RepoWikiConfig
 from repo_wiki.orchestration.release_meta_schema import SCHEMA_VERSION_SOURCE_INVENTORY
 from repo_wiki.scanner.artifacts import is_product_source_path
+from repo_wiki.scanner.docs_scanner import extract_repository_configuration_facts
 from repo_wiki.scanner.fastapi_routes import FastAPIEndpoint, extract_fastapi_endpoints
 from repo_wiki.scanner.repository_scanner import RepositoryScanner
 
@@ -626,6 +627,7 @@ class MultiRuntimeSourceScannerV3:
             # entrypoint.  Release verification can then distinguish a truthful
             # empty inventory from a missing scan artifact.
             "runtime_entrypoints": [],
+            "configuration_facts": extract_repository_configuration_facts(self.root),
             "frontend_callers": frontend_callers,
             "deployment_assets": deployment_assets,
             "tests": tests,
