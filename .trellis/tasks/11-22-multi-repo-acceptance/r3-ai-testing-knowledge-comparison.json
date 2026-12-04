@@ -1,0 +1,238 @@
+{
+  "repo": "ai-testing",
+  "run": "real-20261204-r3",
+  "comparison_result": "GAPS_REMAIN",
+  "baseline": {
+    "registry": "ai/baselines/registry.json",
+    "id": "ai-testing-knowledge-zh",
+    "path_from_baseline_source": ".qoder/repowiki/knowledge/zh",
+    "registry_verification": "PASS",
+    "tree_sha256": "4b50141cbac5103100bf6b65c494e66254ca105eafeaaa3dedc194dbde88e788",
+    "file_count": 86,
+    "schema": {
+      "valid": true,
+      "errors": [],
+      "module_count": 15,
+      "unknown_card_types": []
+    },
+    "stats": {
+      "schema_version": 1,
+      "locale": "zh-CN",
+      "commit": "e7f9e98ca3b6265901495e8fe63632f1705be58f",
+      "branch": "main",
+      "exported_at": "2026-11-26T14:19:01Z",
+      "module_count": 15,
+      "module_yaml_count": 15,
+      "markdown_file_count": 70,
+      "card_type_counts": {
+        "architecture_design": 15,
+        "build_system": 1,
+        "coding_conventions": 14,
+        "configuration_system": 1,
+        "dependency_management": 1,
+        "error_handling": 1,
+        "logging_system": 1,
+        "overview": 15,
+        "tech_stack": 14,
+        "unique_setup_and_commands": 7
+      },
+      "module_card_counts": {
+        "architecture_design": 15,
+        "coding_conventions": 14,
+        "overview": 15,
+        "tech_stack": 14,
+        "unique_setup_and_commands": 7
+      },
+      "repo_card_counts": {
+        "build_system": 1,
+        "configuration_system": 1,
+        "dependency_management": 1,
+        "error_handling": 1,
+        "logging_system": 1
+      },
+      "relation_counts": {
+        "depends_on": 0,
+        "related_to": 6,
+        "version_of": 0
+      },
+      "relation_reason_coverage": 1.0,
+      "evidence": {
+        "file_ref_count": 168,
+        "total_chars": 48647,
+        "refs_per_1k_chars": 3.4535
+      },
+      "missing_module_yaml": [],
+      "missing_card_files": []
+    }
+  },
+  "candidate": {
+    "execution_evidence": ".repo-agent-eval/matrix-20261204-r3/ai-testing/execution.json",
+    "path_from_candidate_run": "repowiki/knowledge/zh",
+    "generator_commit": "e8e9b82fc371ed383d99c50c4aee6540c6ac0761",
+    "tree_sha256": "6c59bea4d7c6c82115f3d05b3f31b3a81f98d378577583032e5c8f53cb5f108c",
+    "file_count": 38,
+    "schema": {
+      "valid": true,
+      "errors": [],
+      "module_count": 8,
+      "unknown_card_types": []
+    },
+    "stats": {
+      "schema_version": 1,
+      "locale": "zh-CN",
+      "commit": "096d5771959b5346e00394f3a4a1614bb2ccb692",
+      "branch": "detached",
+      "exported_at": "2026-12-04T05:18:34.994851+00:00",
+      "module_count": 8,
+      "module_yaml_count": 8,
+      "markdown_file_count": 29,
+      "card_type_counts": {
+        "architecture_design": 8,
+        "build_system": 1,
+        "coding_conventions": 1,
+        "configuration_system": 1,
+        "dependency_management": 1,
+        "error_handling": 1,
+        "overview": 8,
+        "tech_stack": 7,
+        "unique_setup_and_commands": 1
+      },
+      "module_card_counts": {
+        "architecture_design": 8,
+        "coding_conventions": 1,
+        "overview": 8,
+        "tech_stack": 7,
+        "unique_setup_and_commands": 1
+      },
+      "repo_card_counts": {
+        "build_system": 1,
+        "configuration_system": 1,
+        "dependency_management": 1,
+        "error_handling": 1
+      },
+      "relation_counts": {
+        "depends_on": 9,
+        "related_to": 9,
+        "version_of": 0
+      },
+      "relation_reason_coverage": 1.0,
+      "evidence": {
+        "file_ref_count": 37,
+        "total_chars": 2220,
+        "refs_per_1k_chars": 16.6667
+      },
+      "missing_module_yaml": [],
+      "missing_card_files": []
+    }
+  },
+  "trees_unchanged_after_comparison": true,
+  "module_scope_coverage": {
+    "definition": "Baseline modules with at least one exactly matching scope member across candidate modules, ignoring trailing slashes.",
+    "covered": 7,
+    "total": 15,
+    "ratio": 0.4666666666666667,
+    "matched_baseline_module_ids": [
+      "root",
+      "scripts",
+      "silver_needle_java",
+      "test_os_core",
+      "test_os_core/llm_workers",
+      "test_os_core/shell_repl",
+      "vulnerable_app_tests"
+    ],
+    "unmatched_baseline_module_ids": [
+      "docs",
+      "product_packs",
+      "skills",
+      "test_os_core/agent_orchestrator",
+      "test_os_core/execution_engine",
+      "test_os_core/knowledge_onboarding",
+      "test_os_core/support_modules",
+      "tests"
+    ]
+  },
+  "card_type_coverage": {
+    "definition": "Registered baseline card types present at least once in the candidate.",
+    "covered": 9,
+    "total": 10,
+    "ratio": 0.9,
+    "missing_baseline_card_types": [
+      "logging_system"
+    ]
+  },
+  "relation_reason_check": {
+    "definition": "Non-empty reasons are measured for related_to and version_of. Unique candidate reason text was checked against Python import AST at the cited source line and the target blob in the R3 Git tree.",
+    "baseline_reason_coverage": "6/6",
+    "candidate_reason_coverage": "9/9",
+    "candidate_relations_including_depends_on": 18,
+    "distinct_candidate_reasons_verified": [
+      {
+        "source_path": "scripts/check_ai_evaluation.py",
+        "line": 26,
+        "import_statement": "from test_os.http_evidence import read_http_evidence",
+        "target_path": "test_os/http_evidence.py"
+      },
+      {
+        "source_path": "test_os/agent_loop.py",
+        "line": 2137,
+        "import_statement": "from test_os.workers.base_worker import redact_sensitive_values",
+        "target_path": "test_os/workers/base_worker.py"
+      },
+      {
+        "source_path": "test_os/agents.py",
+        "line": 46,
+        "import_statement": "from test_os.prompts.agent_prompts import bug_triage_prompt",
+        "target_path": "test_os/prompts/agent_prompts.py"
+      },
+      {
+        "source_path": "test_os/cli.py",
+        "line": 902,
+        "import_statement": "from test_os.shell.repl import InteractiveShell",
+        "target_path": "test_os/shell/repl.py"
+      },
+      {
+        "source_path": "test_os/prompts/agent_prompts.py",
+        "line": 19,
+        "import_statement": "from test_os.workers.base_worker import WorkerPrompt",
+        "target_path": "test_os/workers/base_worker.py"
+      },
+      {
+        "source_path": "test_os/prompts/agent_prompts.py",
+        "line": 6,
+        "import_statement": "from test_os.contracts import BugTriageAgentOutput",
+        "target_path": "test_os/contracts.py"
+      },
+      {
+        "source_path": "test_os/shell/commands.py",
+        "line": 6,
+        "import_statement": "from test_os.contracts import StageResult",
+        "target_path": "test_os/contracts.py"
+      },
+      {
+        "source_path": "test_os/shell/renderer.py",
+        "line": 4,
+        "import_statement": "from test_os.workers.base_worker import WorkerStreamEvent",
+        "target_path": "test_os/workers/base_worker.py"
+      },
+      {
+        "source_path": "test_os/workers/base_worker.py",
+        "line": 13,
+        "import_statement": "from test_os.contracts import StrictModel",
+        "target_path": "test_os/contracts.py"
+      }
+    ],
+    "sample_target": 10,
+    "sample_limit": "All nine distinct reasons were checked. The candidate contains fewer than ten distinct reasons."
+  },
+  "skipped_card_reason_counts": {
+    "没有可定位的日志调用": 1,
+    "没有模块本地声明的命令入口": 7,
+    "没有模块本地的格式或静态检查配置": 7,
+    "没有模块本地的语言或运行时证据": 1
+  },
+  "comparison_limits": [
+    "Baseline and candidate were exported from different source revisions of the same repository.",
+    "Exact scope-member coverage measures the module taxonomy and does not guarantee equivalent topic coverage.",
+    "Character and regex file-reference counts measure content volume and reference form. Manual assessment of prose depth and equivalence is open."
+  ]
+}

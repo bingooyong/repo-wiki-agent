@@ -166,9 +166,22 @@ repo-agent dogfood 或 ai-testing 建立 READY release。
 | repo-agent | 77 / 71 | 37 | 79 / 24 | NOT_READY |
 | ai-testing | 75 / 70 | 25 | 29 / 8 | NOT_READY |
 
-两份对比均确认各自 canonical baseline 保持只读，均报告 `STRICT_VERIFY_NOT_PASS`、`QODER_COMPARISON_NOT_READY`、`MANUAL_REVIEW_REQUIRED`。两仓知识卡通过 schema 检查，ai-testing 的知识卡同仓基线对比与人工评审仍待完成。repo-agent 的 G11 仍需取得实际发布的 READY manifest。本批覆盖两仓，其余五仓沿用上文 R1 的运行证据。
+两份对比均确认各自 canonical baseline 保持只读，均报告 `STRICT_VERIFY_NOT_PASS`、`QODER_COMPARISON_NOT_READY`、`MANUAL_REVIEW_REQUIRED`。两仓知识卡通过 schema 检查。人工评审仍待完成。repo-agent 的 G11 仍需取得实际发布的 READY manifest。本批覆盖两仓，其余五仓沿用上文 R1 的运行证据。
 
 逐阶段退出码、耗时、基线指纹、门禁代码及产物哈希见 [matrix-r3.json](../.trellis/tasks/11-22-multi-repo-acceptance/matrix-r3.json)。原始运行日志与对比报告在本地 `.repo-agent-eval/matrix-20261204-r3/<repo>/`，候选路径见各仓 `execution.json` 的 `run_dir`。
+
+### ai-testing 知识卡对比
+
+R3 知识卡以 `096d5771959b5346e00394f3a4a1614bb2ccb692` 为源码版本。Qoder 基线来自同仓的 `e7f9e98ca3b6265901495e8fe63632f1705be58f`，其知识卡目录指纹与 `ai-testing-knowledge-zh` 注册值一致。两侧知识卡结构校验通过，对比前后目录指纹一致。
+
+| 指标 | Qoder 基线 | R3 候选 |
+| --- | --- | --- |
+| 模块 / 卡片 | 15 / 70 | 8 / 29 |
+| 卡片类型 | 10 | 9，缺 `logging_system` |
+| `related_to` / `version_of` 非空 reason | 6 / 6 | 9 / 9 |
+| 卡片 Markdown 字符数 / 文件路径引用 | 48,647 / 168 | 2,220 / 37 |
+
+按导出对比既有口径，候选与 7/15 个基线模块至少共享一条完全相同的 `scope` 路径。未匹配项包括文档、产品包、技能、测试，以及编排、执行、知识导入和支持模块四个子模块。候选导出记录显示，日志系统卡因未定位到日志调用而跳过。全部 9 条不同的候选关系 reason 都已按 R3 源码提交核对 import 行与目标文件，少于原抽样目标 10 条。卡片数量和正文体量仍有明显差距，主题深度及等效性待人工评审。[知识卡对比数据](../.trellis/tasks/11-22-multi-repo-acceptance/r3-ai-testing-knowledge-comparison.json)
 
 ## 下一次裁定
 

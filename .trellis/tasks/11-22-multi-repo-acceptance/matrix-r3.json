@@ -113,7 +113,7 @@
         "actual_tokens": 326647,
         "estimated_cost_usd_from_actual_tokens": 0.326647,
         "candidate_manifest_readiness": "READY",
-        "knowledge_cards": {"modules": 8, "cards": 29, "strict_schema_check": "PASS"}
+        "knowledge_cards": {"modules": 8, "cards": 29, "strict_schema_check": "PASS", "baseline_comparison": "r3-ai-testing-knowledge-comparison.json"}
       },
       "strict": {
         "grade": "FAIL",
@@ -154,5 +154,5 @@
       }
     }
   ],
-  "decision": "NO-GO / NOT_READY. Strict verification and long-form compare failed for both candidates. A human review and a separate knowledge-card baseline comparison remain open. Neither candidate was published."
+  "decision": "NO-GO / NOT_READY. Strict verification and long-form compare failed for both candidates. A separate ai-testing knowledge-card comparison records gaps in module scope, card types, and content depth. Human review remains open. Neither candidate was published."
 }

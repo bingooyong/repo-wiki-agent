@@ -74,7 +74,8 @@
 - [x] R3 的 repo-agent 和 ai-testing 均完成真实 MiniMax-M2.7 生成，fallback 均为 0。
 - [ ] 两仓候选 strict 各有 8 个硬门禁失败。同仓长文对比均为 NOT_READY，人工评审未完成。
 - [ ] 两仓发布命令均以退出码 2 拒绝 strict FAIL 的候选，稳定发布目录缺少 READY manifest。
-- [ ] ai-testing 知识卡已导出且通过 schema 检查，同仓知识卡基线对比仍待完成。
+- [x] ai-testing 知识卡完成 schema 校验及同仓基线对比，记录了模块覆盖、卡片类型与正文体量的差距。
+- [ ] ai-testing 知识卡的主题深度及等效性待人工评审。
 
 [Go / No-Go 卷宗](../go-no-go-dossier.md)
 
