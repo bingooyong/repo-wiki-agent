@@ -723,3 +723,70 @@ def check_document_quality(
     """
     checker = create_quality_checker(workspace_root)
     return checker.check_document(doc_path)
+
+
+# =============================================================================
+# CANDIDATE CONTENT CONTRACT
+# =============================================================================
+
+_CANDIDATE_PLACEHOLDER = re.compile(r"\$\{[^{}\n]+\}")
+_CANDIDATE_FENCED_CODE = re.compile(r"\`\`\`.*?\`\`\`", re.DOTALL)
+_CANDIDATE_INLINE_CODE = re.compile(r"\`[^\`\n]*\`")
+_CANDIDATE_MARKDOWN_LINK = re.compile(r"(?<!!)\[[^\]\n]+\]\(([^)\n]+)\)")
+_CANDIDATE_EXTERNAL_PREFIXES = ("#", "http://", "https://", "mailto:", "tel:")
+
+
+def validate_candidate_content(content_root: Path) -> dict[str, object]:
+    """Validate generated prose placeholders and candidate-local Markdown links."""
+    root = content_root.resolve()
+    placeholders: list[dict[str, object]] = []
+    broken_links: list[dict[str, object]] = []
+    if not root.is_dir():
+        return {"valid": False, "placeholders": placeholders, "broken_links": broken_links,
+                "missing_content_root": str(content_root)}
+
+    for page in sorted(root.rglob("*.md")):
+        try:
+            content = read_text(page)
+        except OSError:
+            continue
+        relative_page = page.relative_to(root).as_posix()
+        scannable = _CANDIDATE_FENCED_CODE.sub(
+            lambda match: "\n" * match.group(0).count("\n"), content
+        )
+        scannable = _CANDIDATE_INLINE_CODE.sub("", scannable)
+        for match in _CANDIDATE_PLACEHOLDER.finditer(scannable):
+            placeholders.append({"path": relative_page,
+                                 "line": scannable[: match.start()].count("\n") + 1,
+                                 "placeholder": match.group(0)})
+
+        for match in _CANDIDATE_MARKDOWN_LINK.finditer(scannable):
+            target = _candidate_local_link_target(match.group(1))
+            if target is None:
+                continue
+            resolved = (page.parent / target).resolve()
+            try:
+                resolved.relative_to(root)
+            except ValueError:
+                reason = "target escapes candidate content root"
+            else:
+                reason = "target does not exist" if not resolved.exists() else ""
+            if reason:
+                broken_links.append({"path": relative_page,
+                                     "line": scannable[: match.start()].count("\n") + 1,
+                                     "target": target.as_posix(), "reason": reason})
+
+    return {"valid": not placeholders and not broken_links,
+            "placeholders": placeholders, "broken_links": broken_links}
+
+
+def _candidate_local_link_target(raw_target: str) -> Path | None:
+    target = raw_target.strip()
+    if target.startswith(_CANDIDATE_EXTERNAL_PREFIXES):
+        return None
+    if target.startswith("<") and target.endswith(">"):
+        target = target[1:-1].strip()
+    target = target.split("#", 1)[0].strip()
+    if not target or ":" in target.split("/", 1)[0]:
+        return None
+    return Path(target)

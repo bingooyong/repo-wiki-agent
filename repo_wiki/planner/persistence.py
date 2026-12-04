@@ -174,6 +174,7 @@ def _write_manifest(
         },
         "page_count": plan.page_count(),
         "navigation_tree": _nav_node_to_dict(plan.navigation_tree),
+        "reading_paths": plan.reading_paths,
         "pages": [
             {
                 "page_id": p.page_id,

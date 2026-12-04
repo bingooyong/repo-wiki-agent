@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ TAXONOMY_ORDER: list[str] = [
     "API参考",
     "部署运维",
     "开发指南",
+    "测试与质量",
     "安全合规",
     "故障排除",
 ]
@@ -213,6 +215,10 @@ def get_taxonomy_category(file_path: str) -> str:
     # 开发指南
     if "development" in path_lower:
         return "开发指南"
+
+    # 测试与质量
+    if "test" in path_lower or "quality" in path_lower or "verify" in path_lower:
+        return "测试与质量"
 
     # 安全合规
     if "security" in path_lower:
@@ -527,6 +533,9 @@ def _qoder_like_relative_path(source_path: str, markdown: str | None = None) -> 
     if normalized.startswith("pages/development/"):
         return Path("开发指南") / filename
 
+    if normalized.startswith("pages/testing-quality/"):
+        return Path("测试与质量") / filename
+
     if normalized.startswith("pages/deployment/"):
         if slug == "deployment-overview":
             return Path("部署运维.md")
@@ -569,9 +578,9 @@ def _dedupe_relative_path(relative_path: Path, used_paths: set[str], source_path
     path = relative_path
     counter = 2
     while str(path) in used_paths:
-        suffix = compute_stable_slug(_slug_from_source_path(source_path), max_length=24) or str(
-            counter
-        )
+        source_digest = sha256(source_path.encode("utf-8")).hexdigest()[:8]
+        suffix = compute_stable_slug(_slug_from_source_path(source_path), max_length=24) or source_digest
+        suffix = f"{suffix}-{source_digest}"
         path = relative_path.with_name(
             f"{relative_path.stem}-{suffix}-{counter}{relative_path.suffix}"
         )

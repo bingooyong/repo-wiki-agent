@@ -35,8 +35,9 @@ _CATEGORY_ORDER = {
     WikiTaxonomyCategory.API_REFERENCE: 6,
     WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS: 7,
     WikiTaxonomyCategory.DEVELOPMENT_GUIDE: 8,
-    WikiTaxonomyCategory.SECURITY_COMPLIANCE: 9,
-    WikiTaxonomyCategory.TROUBLESHOOTING: 10,
+    WikiTaxonomyCategory.TESTING_QUALITY: 9,
+    WikiTaxonomyCategory.SECURITY_COMPLIANCE: 10,
+    WikiTaxonomyCategory.TROUBLESHOOTING: 11,
 }
 
 
@@ -81,9 +82,13 @@ class RuleFirstPlanner:
 
         # Generate deployment/ops pages
         self._generate_ops_pages()
+        self._generate_wiki_publishing_page()
 
         # Generate development guide pages
         self._generate_dev_guide_pages()
+
+        # Generate testing and quality pages
+        self._generate_quality_pages()
 
         # Generate security/compliance pages
         self._generate_security_pages()
@@ -136,6 +141,7 @@ class RuleFirstPlanner:
             WikiTaxonomyCategory.API_REFERENCE: "docs/pages/api",
             WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS: "docs/pages/deployment",
             WikiTaxonomyCategory.DEVELOPMENT_GUIDE: "docs/pages/development",
+            WikiTaxonomyCategory.TESTING_QUALITY: "docs/pages/testing-quality",
             WikiTaxonomyCategory.SECURITY_COMPLIANCE: "docs/pages/security",
             WikiTaxonomyCategory.TROUBLESHOOTING: "docs/pages/troubleshooting",
         }
@@ -875,6 +881,17 @@ class RuleFirstPlanner:
             tags=["scaling", "performance"],
         )
 
+    def _generate_wiki_publishing_page(self) -> None:
+        self._add_page(
+            page_id=self._make_page_id("wiki-generation-publishing", WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS),
+            title="Wiki生成与发布",
+            category=WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS,
+            parent="deployment-overview",
+            source_requirements=SourceRequirement(commands=["generate", "verify", "release-publish"]),
+            sort_order=10,
+            tags=["wiki", "generation", "release"],
+        )
+
     def _generate_dev_guide_pages(self) -> None:
         """Generate development guide pages."""
         # Development guide overview
@@ -990,6 +1007,27 @@ class RuleFirstPlanner:
             parent="development-guide",
             sort_order=10,
             tags=["database", "migration"],
+        )
+
+    def _generate_quality_pages(self) -> None:
+        """Generate a stable testing and quality top-level reading path."""
+        self._add_page(
+            page_id=self._make_page_id("testing-quality", WikiTaxonomyCategory.TESTING_QUALITY),
+            title="测试与质量",
+            category=WikiTaxonomyCategory.TESTING_QUALITY,
+            parent=None,
+            source_requirements=SourceRequirement(commands=["test", "verify"]),
+            sort_order=0,
+            tags=["testing", "quality", "index"],
+        )
+        self._add_page(
+            page_id=self._make_page_id("quality-gates", WikiTaxonomyCategory.TESTING_QUALITY),
+            title="质量门禁",
+            category=WikiTaxonomyCategory.TESTING_QUALITY,
+            parent="testing-quality",
+            source_requirements=SourceRequirement(files=["tests", ".github/workflows"]),
+            sort_order=1,
+            tags=["quality", "gates"],
         )
 
     def _generate_security_pages(self) -> None:
