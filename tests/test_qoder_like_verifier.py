@@ -815,6 +815,80 @@ The billing service handles payments and subscriptions.
         hard_codes = result.get("hard_gate_codes", [])
         assert "QODER_CITATION_RELEVANCE_MISMATCH" in hard_codes
 
+    def test_citation_relevance_does_not_treat_repo_package_as_database(self, tmp_path):
+        content_dir = tmp_path / "content"
+        content_dir.mkdir()
+        (content_dir / "database-overview.md").write_text(
+            "# Database\n\n<cite>repo_wiki/config.py:216-224</cite>\n", encoding="utf-8"
+        )
+
+        check = QoderLikeVerifierService(tmp_path, strict=True)._check_qoder_citation_relevance()
+
+        assert check.status == "PASS"
+
+    def test_citation_relevance_allows_security_api_page_to_cite_auth(self, tmp_path):
+        content_dir = tmp_path / "content"
+        content_dir.mkdir()
+        (content_dir / "API安全.md").write_text(
+            "# API 安全\n\n<cite>repo_wiki/auth_error_convention_generator.py:1</cite>\n",
+            encoding="utf-8",
+        )
+
+        check = QoderLikeVerifierService(tmp_path, strict=True)._check_qoder_citation_relevance()
+
+        assert check.status == "PASS"
+
+    def test_citation_relevance_does_not_treat_generic_models_as_data_models(self, tmp_path):
+        content_dir = tmp_path / "content"
+        content_dir.mkdir()
+        (content_dir / "身份认证.md").write_text(
+            "# 身份认证\n\n<cite>repo_wiki/llm/models.py:1</cite>\n", encoding="utf-8"
+        )
+
+        check = QoderLikeVerifierService(tmp_path, strict=True)._check_qoder_citation_relevance()
+
+        assert check.status == "PASS"
+
+    def test_citation_relevance_does_not_treat_migration_as_exclusive_data_model(self, tmp_path):
+        content_dir = tmp_path / "content"
+        content_dir.mkdir()
+        (content_dir / "数据迁移策略.md").write_text(
+            "# 数据迁移策略\n\n<cite>repo_wiki/scanner/database_migrations.py:1</cite>\n",
+            encoding="utf-8",
+        )
+
+        check = QoderLikeVerifierService(tmp_path, strict=True)._check_qoder_citation_relevance()
+
+        assert check.status == "PASS"
+
+    def test_citation_relevance_keeps_manifest_evidence_roots_hard_failure(self, tmp_path):
+        content_dir = tmp_path / "content"
+        content_dir.mkdir()
+        (content_dir / "billing-overview.md").write_text(
+            "# Billing\n\n<cite>src/auth/session.py:1</cite>\n", encoding="utf-8"
+        )
+        (tmp_path / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "page_registry": [
+                        {
+                            "path": "billing-overview.md",
+                            "evidence_roots": ["src/billing"],
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        check = QoderLikeVerifierService(tmp_path, strict=True)._check_qoder_citation_relevance()
+
+        assert check.status == "FAIL"
+        assert check.reason_code == "QODER_CITATION_RELEVANCE_MISMATCH"
+        assert check.details["mismatches"][0]["reason"] == (
+            "primary citation outside declared evidence_roots"
+        )
+
 
 class TestMermaidCoverageGates:
     """Tests for API/service Mermaid coverage hard gates."""
@@ -1011,8 +1085,8 @@ The billing service handles payments.
         content_dir = tmp_path / "content"
         content_dir.mkdir()
 
-        # Create API page citing billing and auth implementation
-        (content_dir / "api-overview.md").write_text("""# API Overview
+        # Create billing page citing two unrelated, explicit domains.
+        (content_dir / "billing-overview.md").write_text("""# Billing Overview
 
 ## Services
 

@@ -534,14 +534,64 @@ class QoderLikeVerifierService(VerifierService):
             "third_party/",
         ]
 
-        # Map page filename keywords to expected service/module patterns
-        PAGE_SERVICE_MAP = {
-            "auth": ["auth", "login", "session", "token", "oauth", "sso"],
-            "billing": ["billing", "invoice", "payment", "subscription", "price"],
-            "api": ["api", "endpoint", "route", "handler", "controller", "rest"],
-            "data-model": ["model", "schema", "entity", "dto", "migration"],
-            "database": ["db", "database", "repo", "query", "sql"],
+        # Only explicit business/domain markers can establish ownership.  Generic
+        # page roles such as "API" and repository-package names such as
+        # ``repo_wiki`` deliberately do not: they are not mutually exclusive
+        # services.  In particular, treating the substring "repo" as database
+        # ownership made ordinary application citations false HARD failures.
+        DOMAIN_MARKERS = {
+            "auth": {
+                "auth",
+                "authentication",
+                "login",
+                "session",
+                "token",
+                "oauth",
+                "sso",
+                "security",
+                "安全",
+                "认证",
+                "授权",
+            },
+            "billing": {
+                "billing",
+                "invoice",
+                "payment",
+                "subscription",
+                "price",
+                "计费",
+                "支付",
+                "订阅",
+                "发票",
+            },
+            "data-model": {
+                "schema",
+                "entity",
+                "dto",
+                "数据模型",
+                "实体",
+            },
+            "database": {"db", "database", "sql", "query", "queries", "数据库"},
         }
+
+        def explicit_domains(value: str, *, citation_path: bool = False) -> set[str]:
+            """Return domains indicated by complete path/name tokens only."""
+            normalized = value.lower()
+            tokens = set(re.findall(r"[a-z0-9]+", normalized))
+            domains: set[str] = set()
+            for domain, markers in DOMAIN_MARKERS.items():
+                has_english_marker = any(marker in tokens for marker in markers if marker.isascii())
+                has_chinese_marker = any(
+                    marker in normalized for marker in markers if not marker.isascii()
+                )
+                if has_english_marker or has_chinese_marker:
+                    domains.add(domain)
+            # A page named "data-models" is explicit, whereas an arbitrary
+            # implementation path ending in ``models.py`` can describe an LLM
+            # client or another generic type, not a data-model service.
+            if not citation_path and "data" in tokens and {"model", "models"} & tokens:
+                domains.add("data-model")
+            return domains
 
         for page in md_files:
             try:
@@ -549,7 +599,7 @@ class QoderLikeVerifierService(VerifierService):
             except Exception:
                 continue
 
-            page_name_lower = page.stem.lower()
+            page_domains = explicit_domains(page.stem)
 
             # Extract all citations from this page (plain cites + file:// link paths)
             citations = cite_pattern.findall(content)
@@ -587,30 +637,19 @@ class QoderLikeVerifierService(VerifierService):
                     shared_pattern in cite_path_lower for shared_pattern in SHARED_INFRA_PATTERNS
                 )
 
-                # Determine expected service for this page
-                page_service = None
-                for service, keywords in PAGE_SERVICE_MAP.items():
-                    if any(kw in page_name_lower for kw in keywords):
-                        page_service = service
-                        break
-
-                if page_service is None:
-                    # Cannot determine expected service, skip
+                # A HARD mismatch requires one clear domain on each side.  Pages
+                # that span domains, or generic API/reference pages, have no
+                # exclusive service ownership to enforce here.
+                if len(page_domains) != 1:
                     continue
+                page_service = next(iter(page_domains))
 
-                # Check if citation path contains evidence of wrong service
-                wrong_service_evidence = False
-                other_services = [k for k in PAGE_SERVICE_MAP if k != page_service]
-
-                for other_service in other_services:
-                    other_keywords = PAGE_SERVICE_MAP[other_service]
-                    # High confidence mismatch: page name suggests service A
-                    # but citation path contains strong indicators of service B
-                    if any(kw in cite_path_lower for kw in other_keywords):
-                        # Make sure it's not shared infrastructure
-                        if not is_shared:
-                            wrong_service_evidence = True
-                            break
+                citation_domains = explicit_domains(cite_path_lower, citation_path=True)
+                wrong_service_evidence = (
+                    not is_shared
+                    and len(citation_domains) == 1
+                    and page_service not in citation_domains
+                )
 
                 if wrong_service_evidence:
                     mismatches.append(
