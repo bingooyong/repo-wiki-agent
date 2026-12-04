@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from pathlib import Path
+from urllib.parse import quote
 
 from repo_wiki.orchestration.content_layout_writer import (
     TAXONOMY_ORDER,
@@ -14,6 +15,7 @@ from repo_wiki.orchestration.content_layout_writer import (
     write_qoder_like_content,
 )
 from repo_wiki.orchestration.eval_layout import EvalOutputProfile, get_eval_profile
+from repo_wiki.verifier.markdown_quality import broken_links
 
 
 class TestComputeStableSlug:
@@ -287,6 +289,43 @@ class TestWriteQoderLikeContent:
         )
 
         assert "keep me" in (writer.content_dir / written[0]).read_text(encoding="utf-8")
+
+    def test_relocates_planned_pages_and_existing_source_files_only(self, tmp_path):
+        repository = tmp_path / "repository"
+        (repository / "src").mkdir(parents=True)
+        (repository / "src" / "actual.py").write_text("pass\n", encoding="utf-8")
+        profile = EvalOutputProfile(
+            name="qoder-like",
+            root=str(tmp_path / ".repo-agent-eval"),
+            create_subdirs=True,
+            content_subdir="content",
+        )
+        writer = ContentLayoutWriter(profile, "test-run", source_root=repository)
+        source = "docs/pages/development/alpha.md"
+        target = "docs/pages/development/beta.md"
+        written, stats = writer.write_markdown_pages(
+            [
+                (
+                    source,
+                    "# Alpha\n"
+                    "[Wiki](beta.md#section)\n"
+                    "[Source](src/actual.py#L1)\n"
+                    "[Broken](missing.py)\n"
+                    "```md\n[Code](beta.md)\n```\n"
+                    "<!-- repo-wiki:manual:start -->[Manual](beta.md)<!-- repo-wiki:manual:end -->\n",
+                ),
+                (target, "# Beta\n## section\n"),
+            ]
+        )
+        mapping = {item["source_path"]: item["relative_path"] for item in stats["path_mappings"]}
+        content = (writer.content_dir / mapping[source]).read_text(encoding="utf-8")
+
+        assert quote(Path(mapping[target]).name) + "#section" in content
+        assert "[Source](file://src/actual.py#L1)" in content
+        assert "[Broken](missing.py)" in content
+        assert "[Code](beta.md)" in content
+        assert "[Manual](beta.md)" in content
+        assert "missing.py" in list(broken_links(writer.content_dir / mapping[source], writer.content_dir))
 
     def test_write_markdown_pages_filters_by_manifest_plan(self, tmp_path):
         profile = EvalOutputProfile(

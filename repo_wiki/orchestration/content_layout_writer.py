@@ -584,8 +584,38 @@ def _dedupe_relative_path(relative_path: Path, used_paths: set[str], source_path
 _LINK_DESTINATION = re.compile(r"(\]\(<?|^ {0,3}\[[^\]\n]+\]:\s*<?)([^\s)<>]+)")
 
 
-def _relocate_page_links(markdown: str, source: str, paths: dict[str, Path]) -> str:
+def _relocate_page_links(
+    markdown: str,
+    source: str,
+    paths: dict[str, Path],
+    source_root: Path | None = None,
+) -> str:
+    """Relocate planned Wiki links and preserve or qualify every other link.
+
+    A generated page may link either to another planned Wiki page or to a source file
+    in the target repository.  Only the former is rewritten as a relative Wiki link;
+    only an existing, root-contained source file is rewritten as ``file://``.  Unknown
+    destinations stay untouched so the verifier can report them instead of hiding a
+    broken link.
+    """
     from repo_wiki.verifier.markdown_quality import outside_fences
+
+    root = source_root.resolve() if source_root is not None else None
+
+    def source_file_uri(path: str, url_path: str, query: str, fragment: str) -> str | None:
+        if root is None:
+            return None
+        candidates = [url_path, path]
+        for candidate in candidates:
+            candidate_path = (root / candidate).resolve()
+            try:
+                relative = candidate_path.relative_to(root)
+            except ValueError:
+                continue
+            if candidate_path.is_file():
+                target = f"file://{quote(relative.as_posix(), safe='/')}"
+                return urlunsplit(("", "", target, query, fragment))
+        return None
 
     def replace(match: re.Match[str]) -> str:
         target = match[2]
@@ -598,13 +628,21 @@ def _relocate_page_links(markdown: str, source: str, paths: dict[str, Path]) -> 
         path = unquote(url.path)
         relative = posixpath.normpath(posixpath.join(posixpath.dirname(source), path))
         mapped = paths.get(relative) or paths.get(path)
-        if mapped is None:
-            return match.group()
-        dest = posixpath.relpath(mapped, paths[source].parent)
-        return match[1] + urlunsplit(("", "", quote(dest), url.query, url.fragment))
+        if mapped is not None:
+            dest = posixpath.relpath(mapped, paths[source].parent)
+            return match[1] + urlunsplit(("", "", quote(dest), url.query, url.fragment))
+        source_uri = source_file_uri(relative, path, url.query, url.fragment)
+        return match[1] + source_uri if source_uri is not None else match.group()
 
     lines = markdown.splitlines(keepends=True)
+    in_manual_region = False
     for number, line in outside_fences(markdown):
+        if "<!-- repo-wiki:manual:start -->" in line:
+            in_manual_region = True
+        if in_manual_region:
+            if "<!-- repo-wiki:manual:end -->" in line:
+                in_manual_region = False
+            continue
         # Inline code is also literal Markdown.
         parts = re.split(r"(`+[^`]*`+)", line)
         lines[number - 1] = "".join(
@@ -628,6 +666,7 @@ class ContentLayoutWriter:
         profile: EvalOutputProfile,
         run_id: str,
         plan: WikiPlanManifest | None = None,
+        source_root: Path | None = None,
     ) -> None:
         """Initialize the content layout writer.
 
@@ -638,6 +677,7 @@ class ContentLayoutWriter:
         self.plan = plan
         self.profile = profile
         self.run_id = run_id
+        self.source_root = source_root.resolve() if source_root is not None else None
         self._run_dir = profile.get_run_dir(run_id)
         self._content_dir = profile.get_content_dir(run_id)
 
@@ -871,7 +911,9 @@ class ContentLayoutWriter:
             relative_path = paths[source_path]
             output_file = self._content_dir / relative_path
             if self.profile.content_subdir:
-                markdown = _relocate_page_links(markdown, source_path, paths)
+                markdown = _relocate_page_links(
+                    markdown, source_path, paths, source_root=self.source_root
+                )
             if source_path == overview_source and routes:
                 lines = ["", "## 阅读路径", ""]
                 for route in routes:

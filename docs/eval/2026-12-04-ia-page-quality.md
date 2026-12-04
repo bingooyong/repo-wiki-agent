@@ -49,6 +49,20 @@ python /tmp/repowiki-matrix.En8OoE/r2-acceptance/scripts/replay_current_postproc
 `1fa0ee9a59e1a2949eb51ea098e9156e6e0c64d60774a50de7c22ebc9ba9bb3f`，汇总 SHA-256 为
 `d6b764515c419cc2f9be42fe07820a408b4a6748f81c775085d198e64b9ab433`。
 
+随后定位到第一版重放的新增坏链：layout 只知道 Wiki 页面映射，会把已存在的目标仓源码链接当作
+内容树相对链接；此外 `/tmp` 到 macOS 解析后的 `/private/tmp` 会导致首次测量把有效 Wiki 链接误报。
+writer 现接收可选的 `source_root`（常规 service 已在 qoder-like writer 初始化处传入 `self.root`）：
+已规划 Wiki 目标仍重定位为相对页链接；只有验证为 `source_root` 内真实文件的目标转为 `file://`；不存在、
+越界、fenced code 或手工区内的链接保持原样，继续由 verifier 可见。
+
+同一缓存的第二次隔离重放将 repo-agent 坏相对链接降为 6（原候选 7），ai-testing 降为 0（原候选
+5）；目录碰撞继续为 0。repo-agent 保留的 6 项是原始 Markdown 中指向不存在的
+`../configuration.md` / `../getting-started.md`，没有被静默删除。该对照输出位于
+`/tmp/repowiki-matrix.En8OoE/r2-acceptance/current-postprocess-replay-linkfix/summary.json`
+（SHA-256：`d9ff7c60181319fd865f5cc6a18a4995de13d9e58d0ba31e5500b36fb39b4f29`）；更新后脚本
+SHA-256：`8389dd8680534e45092cf06fa0dc87a6652fe2daa65d4b273a33199d18c60c94`。这仍是离线诊断，
+不是新的生成、strict PASS 或 READY 发布。
+
 ## 复核
 
 在 IA 工作树用已安装项目依赖的 Python 执行。下面的测试覆盖完整 strict 入口的负例、规划及双向链接落盘、代码围栏、旧计划读取和有证据的 API / 数据模型图。

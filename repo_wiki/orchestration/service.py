@@ -455,7 +455,9 @@ class RepoWikiService:
 
         info("stage compose started")
         stage.start("compose")
-        writer = ContentLayoutWriter(profile=eval_profile, run_id=run_id, plan=plan)
+        writer = ContentLayoutWriter(
+            profile=eval_profile, run_id=run_id, plan=plan, source_root=self.root
+        )
         output_dir = writer.run_dir
         content_dir = writer.content_dir
         composition = asyncio.run(
