@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+import repo_wiki.cli as cli
 import repo_wiki.orchestration.g005_quality_gate as g005_quality_gate
 import repo_wiki.orchestration.release_publisher as release_publisher
 from repo_wiki.cli import _compare_readiness_failures, _load_manual_review_result, app
@@ -21,6 +22,26 @@ from repo_wiki.orchestration.release_publisher import (
 )
 
 runner = CliRunner()
+
+
+def test_generate_output_uses_canonical_runs_bucket(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    captured: dict[str, object] = {}
+
+    def capture(_command: str, _config: Path | None, **kwargs: object) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setattr(cli, "_run_with_service", capture)
+    eval_root = tmp_path / ".repo-agent-eval"
+    cli.generate_command(
+        profile="qoder-like",
+        output=str(eval_root),
+        run_id="run-canonical",
+        config=None,
+        ci=False,
+    )
+
+    profile = captured["eval_profile"]
+    assert profile.root == str(eval_root / "runs")
 
 
 @pytest.fixture(autouse=True)

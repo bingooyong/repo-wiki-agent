@@ -24,7 +24,7 @@ def _source_inventory_fixture() -> dict:
     }
 
 
-def test_conflict_resolver_handles_all_four_reason_codes(tmp_path):
+def test_conflict_resolver_requires_explicit_same_key_competition(tmp_path):
     docs_inventory = {
         "documents": [
             {
@@ -33,6 +33,13 @@ def test_conflict_resolver_handles_all_four_reason_codes(tmp_path):
                 "conflict_level": "conflicting",
                 "stale_references": ["src/legacy/order_api.py"],
                 "conflicting_claims": ["payment-service", "OrderV2Model"],
+                "fact_conflicts": [
+                    {
+                        "fact_key": "api:/orders",
+                        "source_value": "GET",
+                        "doc_value": "POST",
+                    }
+                ],
             },
             {
                 "path": "docs/phase-plan.md",
@@ -50,16 +57,16 @@ def test_conflict_resolver_handles_all_four_reason_codes(tmp_path):
 
     assert SOURCE_DOC_MISMATCH in codes
     assert STALE_DOC_REFERENCE in codes
-    assert UNSUPPORTED_DOC_CLAIM in codes
-    assert MISSING_SOURCE_CONFIRMATION in codes
+    assert MISSING_SOURCE_CONFIRMATION not in codes
+    assert UNSUPPORTED_DOC_CLAIM not in codes
 
     classifications = {item["classification"] for item in all_items}
     assert "待确认" in classifications
-    assert "historical" in classifications
+    assert "historical" not in classifications
 
     out = write_conflict_report(report, tmp_path / "reports" / "source-docs-conflicts.json")
     payload = json.loads(out.read_text(encoding="utf-8"))
-    assert payload["summary"]["total_items"] >= 4
+    assert payload["summary"]["total_items"] == 2
 
 
 def test_reason_codes_are_blocking_in_strict_profile():

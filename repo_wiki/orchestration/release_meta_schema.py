@@ -41,6 +41,7 @@ SCHEMA_VERSION_EVIDENCE_INDEX: Final = "repo_agent.evidence_index/1.0"
 SCHEMA_VERSION_DIAGRAM_INDEX: Final = "repo_agent.diagram_index/1.0"
 SCHEMA_VERSION_QUALITY_REPORT: Final = "repo_agent.quality_report/1.0"
 SCHEMA_VERSION_META_RELEASE: Final = "repo_agent.meta_release/1.0"
+SCHEMA_VERSION_SOURCE_DOCS_CONFLICTS: Final = "source-docs-conflict-resolver-v1"
 
 _SIDE_CAR_SCHEMA_RE = re.compile(r"^repo_agent\.[a-z_]+/[0-9]+\.[0-9]+$")
 
@@ -75,6 +76,7 @@ META_FILE_DATA_MODEL_INVENTORY: Final = "data-model-inventory.json"
 META_FILE_EVIDENCE_INDEX: Final = "evidence-index.json"
 META_FILE_DIAGRAM_INDEX: Final = "diagram-index.json"
 META_FILE_QUALITY_REPORT: Final = "quality-report.json"
+META_FILE_SOURCE_DOCS_CONFLICTS: Final = "source-docs-conflicts.json"
 META_FILE_RELEASE: Final = "release.json"
 
 
@@ -402,6 +404,38 @@ def validate_quality_report(data: Any) -> list[str]:
     return errors
 
 
+def validate_source_docs_conflicts(data: Any) -> list[str]:
+    """Validate the authoritative source/docs conflict sidecar.
+
+    This sidecar predates the generic ``repo_agent.*`` schema namespace, so it
+    retains its explicit version token while receiving the same strict shape
+    validation as the other generated meta documents.
+    """
+    if not isinstance(data, dict):
+        return _err("source-docs-conflicts root must be a JSON object")
+    errors: list[str] = []
+    if data.get("schema_version") != SCHEMA_VERSION_SOURCE_DOCS_CONFLICTS:
+        errors.append(
+            "source-docs-conflicts: schema_version must be "
+            f"{SCHEMA_VERSION_SOURCE_DOCS_CONFLICTS!r}"
+        )
+    _require_str(data, "generated_at", errors)
+    _require_dict(data, "summary", errors)
+    summary = data.get("summary")
+    if isinstance(summary, dict):
+        for key in ("resolved_count", "deferred_count", "flagged_count", "total_items"):
+            if not isinstance(summary.get(key), int):
+                errors.append(f"source-docs-conflicts.summary.{key} must be an integer")
+    for key in ("resolved_items", "deferred_items", "flagged_items"):
+        _require_list(data, key, errors)
+        items = data.get(key)
+        if isinstance(items, list):
+            for index, item in enumerate(items):
+                if not isinstance(item, dict):
+                    errors.append(f"source-docs-conflicts.{key}[{index}] must be an object")
+    return errors
+
+
 def validate_meta_release(data: Any) -> list[str]:
     """Validate ``meta/release.json`` (publisher record)."""
     if not isinstance(data, dict):
@@ -454,6 +488,7 @@ META_VALIDATORS: Final[dict[str, Callable[[Any], list[str]]]] = {
     META_FILE_EVIDENCE_INDEX: validate_evidence_index,
     META_FILE_DIAGRAM_INDEX: validate_diagram_index,
     META_FILE_QUALITY_REPORT: validate_quality_report,
+    META_FILE_SOURCE_DOCS_CONFLICTS: validate_source_docs_conflicts,
     META_FILE_RELEASE: validate_meta_release,
 }
 

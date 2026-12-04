@@ -45,6 +45,24 @@ class TestReleaseMetaFixturesValid:
         assert "unknown meta filename" in errors[0]
         assert "known:" in errors[0]
 
+    def test_source_docs_conflicts_sidecar_is_strictly_validated(self) -> None:
+        payload = {
+            "schema_version": "source-docs-conflict-resolver-v1",
+            "generated_at": "2026-12-04T00:00:00Z",
+            "summary": {
+                "resolved_count": 0,
+                "deferred_count": 0,
+                "flagged_count": 0,
+                "total_items": 0,
+            },
+            "resolved_items": [],
+            "deferred_items": [],
+            "flagged_items": [],
+        }
+        assert rms.validate_meta_file("source-docs-conflicts.json", payload) == []
+        payload["summary"]["total_items"] = "zero"
+        assert rms.validate_meta_file("source-docs-conflicts.json", payload)
+
 
 class TestReleaseMetaInvalid:
     def test_wrong_navigation_schema_version(self) -> None:

@@ -26,6 +26,7 @@ _DEFAULT_KNOWLEDGE_PLAN_PATH = Path(".repo-wiki/knowledge-plan.yaml")
 _DOC_SUFFIXES = {".md", ".markdown", ".rst", ".adoc", ".asciidoc", ".txt"}
 _CACHE_DIR = ".repo-wiki/cache"
 _CACHE_FILE = "docs_scanner_state.json"
+_CONFLICT_EXTRACTION_VERSION = "same-fact-key-v1"
 
 
 def _normalize_rel_path(value: str | Path) -> str:
@@ -550,7 +551,7 @@ class DocumentationScanner:
         docs_filter: DocsScanFilter | dict[str, Any] | None = None,
         persist_cache: bool = True,
     ) -> dict[str, Any]:
-        names, paths = _flatten_source_tokens(source_inventory)
+        _names, paths = _flatten_source_tokens(source_inventory)
         active_filter = DocsScanFilter.from_plan(docs_filter)
         filter_fingerprint = active_filter.fingerprint() if active_filter is not None else ""
         previous = self._load_cache() if incremental else {}
@@ -572,6 +573,7 @@ class DocumentationScanner:
                 and isinstance(prev_item, dict)
                 and prev_item.get("content_sha256") == digest
                 and prev_filter_fingerprint == filter_fingerprint
+                and prev_item.get("_conflict_extraction_version") == _CONFLICT_EXTRACTION_VERSION
             ):
                 public_item = {k: v for k, v in prev_item.items() if not k.startswith("_")}
                 docs.append(public_item)
@@ -594,13 +596,13 @@ class DocumentationScanner:
                 authority_score_overridden = True
             spec_score = _specificity(text)
             if is_init_generated_doc(rel, text):
-                claim_names: set[str] = set()
+                _claim_names: set[str] = set()
                 claim_paths: set[str] = set()
                 authority_level = "historical"
                 authority_base = 0.1
                 authority_score_overridden = True
             else:
-                claim_names, claim_paths = _extract_claims(text)
+                _claim_names, claim_paths = _extract_claims(text)
 
             stale_refs = sorted(
                 [
@@ -609,14 +611,14 @@ class DocumentationScanner:
                     if p not in paths and not _repo_path_exists(self.repo_root, p)
                 ]
             )
-            conflicting_claims = sorted(
-                [
-                    n
-                    for n in claim_names
-                    if n not in names and n.endswith(("service", "api", "model"))
-                ]
-            )
-            freshness = max(0.0, 1.0 - (0.2 * len(stale_refs) + 0.15 * len(conflicting_claims)))
+            # A bare term such as ``UserService`` or ``API`` is not a competing
+            # fact: it has neither an authoritative key nor a contradictory
+            # value.  Treating every unrecognised term in plans, tests, and
+            # historical docs as a source conflict creates false release blocks.
+            # Real value conflicts must be supplied as structured same-key facts
+            # to the conflict resolver; this scanner only establishes stale paths.
+            conflicting_claims: list[str] = []
+            freshness = max(0.0, 1.0 - (0.2 * len(stale_refs)))
 
             if stale_refs or conflicting_claims:
                 conflict = "conflicting"
@@ -650,6 +652,7 @@ class DocumentationScanner:
             docs.append(record)
             cached_record = dict(record)
             cached_record["_scan_filter_fingerprint"] = filter_fingerprint
+            cached_record["_conflict_extraction_version"] = _CONFLICT_EXTRACTION_VERSION
             next_cache[rel] = cached_record
             rescanned += 1
 

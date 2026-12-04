@@ -104,9 +104,15 @@ def generate_command(
     if output:
         from repo_wiki.orchestration.eval_layout import EvalOutputProfile
 
+        output_root = Path(output)
+        # README's ``--output .repo-agent-eval`` names the eval root, while
+        # qoder-like candidates always live under its canonical ``runs`` bucket.
+        # Accept an explicit ``.../runs`` path for scripts that already use it.
+        if profile == "qoder-like" and output_root.name != "runs":
+            output_root /= "runs"
         eval_profile = EvalOutputProfile(
             name=profile,
-            root=output,
+            root=str(output_root),
             create_subdirs=eval_profile.create_subdirs,
             content_subdir=eval_profile.content_subdir,
         )
