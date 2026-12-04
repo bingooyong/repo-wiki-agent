@@ -8,6 +8,7 @@ Output: deterministic page IDs, paths, parent links, and order.
 
 from __future__ import annotations
 
+import hashlib
 import re
 
 from repo_wiki.core.contracts import Module, RepositorySnapshot
@@ -112,7 +113,7 @@ class RuleFirstPlanner:
 
         return manifest
 
-    def _make_page_id(self, base: str, category: WikiTaxonomyCategory) -> str:
+    def _make_page_id(self, base: str, category: WikiTaxonomyCategory, source: str = "") -> str:
         """Create a unique page ID, handling duplicates."""
         slug = base.lower().replace(" ", "-").replace("_", "-")
         # Remove multiple consecutive dashes
@@ -120,11 +121,12 @@ class RuleFirstPlanner:
         # Remove leading/trailing dashes
         slug = slug.strip("-")
 
-        original = slug
-        counter = 1
-        while slug in self._page_id_set:
-            slug = f"{original}-{counter}"
-            counter += 1
+        if slug in self._page_id_set or not slug or slug.endswith("-2"):
+            identity = f"{category.value}/{base}/{source}"
+            digest = hashlib.sha256(identity.encode()).hexdigest()[:12]
+            slug = f"{slug or 'page'}-{digest}"
+            if slug in self._page_id_set:
+                raise ValueError(f"Duplicate Wiki page identity: {identity}")
 
         self._page_id_set.add(slug)
         return slug
@@ -141,7 +143,7 @@ class RuleFirstPlanner:
             WikiTaxonomyCategory.API_REFERENCE: "docs/pages/api",
             WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS: "docs/pages/deployment",
             WikiTaxonomyCategory.DEVELOPMENT_GUIDE: "docs/pages/development",
-            WikiTaxonomyCategory.TESTING_QUALITY: "docs/pages/testing-quality",
+            WikiTaxonomyCategory.TESTING_QUALITY: "docs/pages/quality",
             WikiTaxonomyCategory.SECURITY_COMPLIANCE: "docs/pages/security",
             WikiTaxonomyCategory.TROUBLESHOOTING: "docs/pages/troubleshooting",
         }
@@ -475,7 +477,9 @@ class RuleFirstPlanner:
 
         # Individual module pages
         for idx, module in enumerate(sorted(product_modules, key=lambda m: m.path)):
-            module_page_id = self._make_page_id(module.name, WikiTaxonomyCategory.CORE_SERVICES)
+            module_page_id = self._make_page_id(
+                module.name, WikiTaxonomyCategory.CORE_SERVICES, module.path
+            )
             self._add_page(
                 page_id=module_page_id,
                 title=self._humanize_service_title(module.name),
@@ -495,7 +499,7 @@ class RuleFirstPlanner:
             if module.data_models:
                 self._add_page(
                     page_id=self._make_page_id(
-                        f"{module.name}-models", WikiTaxonomyCategory.DATA_MODELS
+                        f"{module.name}-models", WikiTaxonomyCategory.DATA_MODELS, module.path
                     ),
                     title=f"{self._humanize_service_title(module.name)} 数据模型",
                     category=WikiTaxonomyCategory.DATA_MODELS,
@@ -788,7 +792,10 @@ class RuleFirstPlanner:
             title="配置指南",
             category=WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS,
             parent="deployment-overview",
-            source_requirements=SourceRequirement(files=["repo-wiki.yaml", ".repo-wiki.yaml"]),
+            source_requirements=SourceRequirement(
+                files=["repo-wiki.yaml", ".repo-wiki.yaml", "docs/configuration.md"],
+                commands=["config --ci"],
+            ),
             sort_order=1,
             tags=["config", "settings"],
         )
@@ -883,11 +890,15 @@ class RuleFirstPlanner:
 
     def _generate_wiki_publishing_page(self) -> None:
         self._add_page(
-            page_id=self._make_page_id("wiki-generation-publishing", WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS),
+            page_id=self._make_page_id(
+                "wiki-generation-publishing", WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS
+            ),
             title="Wiki生成与发布",
             category=WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS,
             parent="deployment-overview",
-            source_requirements=SourceRequirement(commands=["generate", "verify", "release-publish"]),
+            source_requirements=SourceRequirement(
+                commands=["generate", "verify", "release-publish"]
+            ),
             sort_order=10,
             tags=["wiki", "generation", "release"],
         )

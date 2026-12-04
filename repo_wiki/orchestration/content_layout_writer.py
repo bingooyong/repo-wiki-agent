@@ -14,14 +14,18 @@ Key features:
 
 from __future__ import annotations
 
+import hashlib
 import json
+import posixpath
 import re
 import sqlite3
-from hashlib import sha256
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-from repo_wiki.generator.manual_regions import write_generated_markdown
+if TYPE_CHECKING:
+    from repo_wiki.planner.schema import WikiPlanManifest
+
 from repo_wiki.orchestration.eval_layout import EvalOutputProfile
 
 # Chinese taxonomy hierarchy for Qoder-compatible output
@@ -119,7 +123,7 @@ PAGE_TITLE_OVERRIDES: dict[str, str] = {
     "development-guide": "开发指南",
     "security-overview": "安全合规",
     "troubleshooting-overview": "故障排除",
-    "troubleshooting-maintenance-overview": "故障排除",
+    "troubleshooting-maintenance-overview": "故障排除与维护",
 }
 
 TAXONOMY_ALIASES: dict[str, str] = {
@@ -212,13 +216,12 @@ def get_taxonomy_category(file_path: str) -> str:
     if "operations" in path_lower or "deploy" in path_lower:
         return "部署运维"
 
+    if "/quality/" in path_lower or "testing-quality" in path_lower:
+        return "测试与质量"
+
     # 开发指南
     if "development" in path_lower:
         return "开发指南"
-
-    # 测试与质量
-    if "test" in path_lower or "quality" in path_lower or "verify" in path_lower:
-        return "测试与质量"
 
     # 安全合规
     if "security" in path_lower:
@@ -479,9 +482,7 @@ def _qoder_like_relative_path(source_path: str, markdown: str | None = None) -> 
         return Path("Python服务") / filename
 
     if normalized.startswith("pages/frontend/"):
-        return (
-            Path(filename) if slug == "frontend-applications-index" else Path("前端应用") / filename
-        )
+        return Path("前端应用") / filename
 
     if normalized.startswith("03-module") or normalized.startswith("pages/services/"):
         service_slug = _strip_known_suffixes(slug)
@@ -533,22 +534,13 @@ def _qoder_like_relative_path(source_path: str, markdown: str | None = None) -> 
     if normalized.startswith("pages/development/"):
         return Path("开发指南") / filename
 
-    if normalized.startswith("pages/testing-quality/"):
-        return Path("测试与质量") / filename
-
     if normalized.startswith("pages/deployment/"):
-        if slug == "deployment-overview":
-            return Path("部署运维.md")
         return Path("部署运维") / filename
 
     if normalized.startswith("pages/security/"):
-        if slug == "security-overview":
-            return Path("安全合规.md")
         return Path("安全合规") / filename
 
     if normalized.startswith("pages/troubleshooting/"):
-        if slug in {"troubleshooting-overview", "troubleshooting-maintenance-overview"}:
-            return Path("故障排除.md")
         return Path("故障排除") / filename
 
     category = get_taxonomy_category(source_path)
@@ -575,18 +567,50 @@ def _normalize_doc_path_for_filter(doc_path: str, project_root: Path | None) -> 
 
 
 def _dedupe_relative_path(relative_path: Path, used_paths: set[str], source_path: str) -> Path:
-    path = relative_path
-    counter = 2
-    while str(path) in used_paths:
-        source_digest = sha256(source_path.encode("utf-8")).hexdigest()[:8]
-        suffix = compute_stable_slug(_slug_from_source_path(source_path), max_length=24) or source_digest
-        suffix = f"{suffix}-{source_digest}"
-        path = relative_path.with_name(
-            f"{relative_path.stem}-{suffix}-{counter}{relative_path.suffix}"
+    key = relative_path.as_posix().casefold()
+    if key in used_paths or relative_path.stem.endswith("-2"):
+        # Distinguish different source pages even when their translated titles coincide.
+        # Sorting by source path at allocation time makes this independent of composer order.
+        digest = hashlib.sha256(source_path.encode()).hexdigest()[:12]
+        relative_path = relative_path.with_stem(f"{relative_path.stem}-{digest}")
+        key = relative_path.as_posix().casefold()
+        if key in used_paths:
+            raise ValueError(f"Duplicate Wiki output path for {source_path}")
+    used_paths.add(key)
+    return relative_path
+
+
+_LINK_DESTINATION = re.compile(r"(\]\(<?|^ {0,3}\[[^\]\n]+\]:\s*<?)([^\s)<>]+)")
+
+
+def _relocate_page_links(markdown: str, source: str, paths: dict[str, Path]) -> str:
+    from repo_wiki.verifier.markdown_quality import outside_fences
+
+    def replace(match: re.Match[str]) -> str:
+        target = match[2]
+        try:
+            url = urlsplit(target)
+        except ValueError:
+            return match.group()
+        if url.scheme or url.netloc or not url.path:
+            return match.group()
+        path = unquote(url.path)
+        relative = posixpath.normpath(posixpath.join(posixpath.dirname(source), path))
+        mapped = paths.get(relative) or paths.get(path)
+        if mapped is None:
+            return match.group()
+        dest = posixpath.relpath(mapped, paths[source].parent)
+        return match[1] + urlunsplit(("", "", quote(dest), url.query, url.fragment))
+
+    lines = markdown.splitlines(keepends=True)
+    for number, line in outside_fences(markdown):
+        # Inline code is also literal Markdown.
+        parts = re.split(r"(`+[^`]*`+)", line)
+        lines[number - 1] = "".join(
+            _LINK_DESTINATION.sub(replace, part) if i % 2 == 0 else part
+            for i, part in enumerate(parts)
         )
-        counter += 1
-    used_paths.add(str(path))
-    return path
+    return "".join(lines)
 
 
 class ContentLayoutWriter:
@@ -602,6 +626,7 @@ class ContentLayoutWriter:
         self,
         profile: EvalOutputProfile,
         run_id: str,
+        plan: WikiPlanManifest | None = None,
     ) -> None:
         """Initialize the content layout writer.
 
@@ -609,6 +634,7 @@ class ContentLayoutWriter:
             profile: Eval output profile
             run_id: Run identifier
         """
+        self.plan = plan
         self.profile = profile
         self.run_id = run_id
         self._run_dir = profile.get_run_dir(run_id)
@@ -722,6 +748,17 @@ class ContentLayoutWriter:
         Returns:
             Tuple of (content-relative written paths, stats)
         """
+        if self.profile.content_subdir:
+            pages = [
+                (source, (source_dir / source).read_text(encoding="utf-8"))
+                for source in files
+                if source.startswith("docs/")
+                and source.endswith(".md")
+                and (selected_source_paths is None or source in selected_source_paths)
+                and (source_dir / source).is_file()
+            ]
+            return self.write_markdown_pages(pages)
+
         written: list[str] = []
         stats: dict[str, Any] = {
             "files_written": 0,
@@ -734,11 +771,6 @@ class ContentLayoutWriter:
         for file_path in files:
             if selected_source_paths is not None and file_path not in selected_source_paths:
                 continue
-            if self.profile.content_subdir and (
-                not file_path.startswith("docs/") or not file_path.endswith(".md")
-            ):
-                continue
-
             source_file = source_dir / file_path
             if not source_file.exists():
                 continue
@@ -770,7 +802,6 @@ class ContentLayoutWriter:
         self,
         pages: list[tuple[str, str]],
         selected_source_paths: set[str] | None = None,
-        previous_pages: dict[str, Path] | None = None,
     ) -> tuple[list[str], dict[str, Any]]:
         """Write already-composed Markdown pages into the content directory.
 
@@ -781,6 +812,13 @@ class ContentLayoutWriter:
         Returns:
             Tuple of (content-relative written paths, stats)
         """
+        pages = [
+            (source, body)
+            for source, body in pages
+            if source.endswith(".md")
+            and (selected_source_paths is None or source in selected_source_paths)
+        ]
+        plan = self.plan
         written: list[str] = []
         stats: dict[str, Any] = {
             "files_written": 0,
@@ -788,22 +826,62 @@ class ContentLayoutWriter:
             "by_category": {},
             "path_mappings": [],
         }
-        used_paths: set[str] = set()
+        paths: dict[str, Path] = {}
+        used: set[str] = set()
+        for source, body in sorted(pages, key=lambda item: item[0]):
+            if source in paths:
+                raise ValueError(f"Duplicate Wiki source path: {source}")
+            _, relative = self._output_path_for_markdown(source, body)
+            paths[source] = _dedupe_relative_path(relative, used, source)
+
+        directories = {parent for path in paths.values() for parent in path.parents}
+        for source, path in paths.items():
+            section = path.with_suffix("")
+            if section in directories:
+                paths[source] = _dedupe_relative_path(section / path.name, used, source)
+
+        overview_source = None
+        routes = []
+        if plan is not None:
+            by_id = {page.page_id: page for page in plan.pages if page.output_path in paths}
+            overview = by_id.get("project-overview")
+            overview_source = overview.output_path if overview else None
+            for route in plan.reading_paths:
+                steps = [by_id[step] for step in route.page_ids if step in by_id]
+                if steps:
+                    routes.append(
+                        {
+                            "title": route.title,
+                            "steps": [
+                                {
+                                    "page_id": step.page_id,
+                                    "title": step.title,
+                                    "path": paths[step.output_path].as_posix(),
+                                }
+                                for step in steps
+                            ],
+                        }
+                    )
+        stats["reading_paths"] = routes
 
         for source_path, markdown in pages:
-            if not source_path.endswith(".md"):
-                continue
-            if selected_source_paths is not None and source_path not in selected_source_paths:
-                continue
-            output_file, relative_path = self._output_path_for_markdown(source_path, markdown)
-            relative_path = _dedupe_relative_path(relative_path, used_paths, source_path)
-            output_file = (
-                self._content_dir / relative_path if self.profile.content_subdir else output_file
-            )
+            relative_path = paths[source_path]
+            output_file = self._content_dir / relative_path
+            if self.profile.content_subdir:
+                markdown = _relocate_page_links(markdown, source_path, paths)
+            if source_path == overview_source and routes:
+                lines = ["", "## 阅读路径", ""]
+                for route in routes:
+                    links = []
+                    for step in route["steps"]:
+                        target = posixpath.relpath(step["path"], relative_path.parent)
+                        links.append(f"[{step['title']}]({quote(target)})")
+                    lines.append(f"- **{route['title']}**　" + " → ".join(links))
+                markdown = markdown.rstrip() + "\n" + "\n".join(lines) + "\n"
 
             self._assert_safe_output_path(output_file)
             output_file.parent.mkdir(parents=True, exist_ok=True)
-            write_generated_markdown(output_file, markdown, (previous_pages or {}).get(source_path))
+            output_file.write_text(markdown, encoding="utf-8")
             written.append(str(relative_path))
             stats["path_mappings"].append(
                 {"source_path": source_path, "relative_path": str(relative_path)}
