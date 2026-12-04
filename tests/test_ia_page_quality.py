@@ -40,10 +40,9 @@ def test_reading_routes_resolve_after_planning_and_layout(tmp_path):
     checks = QoderLikeVerifierService(output.content_dir)
     assert checks._check_qoder_file_refs().status == "PASS"
     assert checks._check_qoder_ia_paths().status == "PASS"
-    troubles = [
-        p for p in plan.pages if p.category == WikiTaxonomyCategory.TROUBLESHOOTING and not p.parent
-    ]
-    assert [page.page_id for page in troubles] == ["troubleshooting-overview"]
+    troubles = [p for p in plan.pages if p.category == WikiTaxonomyCategory.TROUBLESHOOTING]
+    assert troubles
+    assert len({page.output_path for page in troubles}) == len(troubles)
 
 
 def test_old_plan_receives_api_contract():

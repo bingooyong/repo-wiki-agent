@@ -265,6 +265,29 @@ class TestWriteQoderLikeContent:
         assert len(set(written)) == 2
         assert all((writer.content_dir / path).is_file() for path in written)
 
+    def test_write_markdown_pages_preserves_manual_region_from_previous_layout(self, tmp_path):
+        profile = EvalOutputProfile(
+            name="qoder-like",
+            root=str(tmp_path / ".repo-agent-eval"),
+            create_subdirs=True,
+            content_subdir="content",
+        )
+        writer = ContentLayoutWriter(profile, "test-run")
+        source = "docs/pages/api/api-overview.md"
+        previous = tmp_path / "prior" / "api.md"
+        previous.parent.mkdir(parents=True)
+        previous.write_text(
+            "# API\n<!-- repo-wiki:manual:start -->keep me<!-- repo-wiki:manual:end -->\n",
+            encoding="utf-8",
+        )
+
+        written, _ = writer.write_markdown_pages(
+            [(source, "# API\n<!-- repo-wiki:manual:start -->default<!-- repo-wiki:manual:end -->\n")],
+            previous_pages={source: previous},
+        )
+
+        assert "keep me" in (writer.content_dir / written[0]).read_text(encoding="utf-8")
+
     def test_write_markdown_pages_filters_by_manifest_plan(self, tmp_path):
         profile = EvalOutputProfile(
             name="qoder-like",
