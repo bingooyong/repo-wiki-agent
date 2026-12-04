@@ -1,0 +1,720 @@
+{
+  "run": "real-20261204-r1",
+  "generation": "MiniMax-M2.7 via OpenAI-compatible MiniMax endpoint",
+  "cost_basis": "Measured token usage times the CLI default estimate of USD 0.001 per 1000 tokens. Provider invoice unavailable. Config/probe usage excluded.",
+  "source_snapshot": "Each isolated clone was pinned and indexed before generation. The local indexed commit includes generated initialization artifacts. Original repositories were read-only.",
+  "comparison": "Canonical longform Qoder exports exist for repo-agent and ai-testing. All seven have a separate structural measurement; the five other public repositories have no repository-specific Qoder export.",
+  "rows": [
+    {
+      "repo": "ai-testing",
+      "source_commit": "e7f9e98ca3b6265901495e8fe63632f1705be58f",
+      "indexed_commit": "096d5771959b5346e00394f3a4a1614bb2ccb692",
+      "generator_commit": "289d3b8302ef47d9616fb92c4782938eb78f73d8",
+      "run_id": "real-20261204-r1",
+      "stage_results": {
+        "config": {
+          "exit": 0,
+          "seconds": 7.52
+        },
+        "init": {
+          "exit": 0,
+          "seconds": 18.97
+        },
+        "index": {
+          "exit": 0,
+          "seconds": 3.26
+        },
+        "generate": {
+          "exit": 0,
+          "seconds": 383.6
+        },
+        "verify": {
+          "exit": 1,
+          "seconds": 8.99
+        },
+        "compare": {
+          "exit": 2,
+          "seconds": 0.63
+        },
+        "cost": {
+          "exit": 0,
+          "seconds": 0.62
+        },
+        "release": {
+          "exit": 2,
+          "seconds": 0.41
+        }
+      },
+      "model": "MiniMax-M2.7",
+      "mode": "real",
+      "page_count": 74,
+      "page_calls": 74,
+      "successful_pages": 74,
+      "fallback_pages": 0,
+      "actual_tokens": 188796,
+      "estimated_usd": 0.188796,
+      "knowledge_modules": 8,
+      "knowledge_cards": 29,
+      "knowledge_schema_valid": true,
+      "strict": {
+        "total": 29,
+        "pass": 19,
+        "warn": 0,
+        "fail": 10,
+        "hard_gate_failures": 10,
+        "soft_gate_failures": 0
+      },
+      "strict_hard_codes": [
+        "QODER_MANIFEST_PATH_INVALID",
+        "QODER_PAGE_QUALITY_STATE_MISSING",
+        "QODER_UNRESOLVED_FACT_CONFLICT",
+        "QODER_REQUIRED_INVENTORY_MISSING",
+        "QODER_CITATION_INVALID",
+        "QODER_CITATION_FACT_COVERAGE_LOW",
+        "QODER_CITATION_RELEVANCE_MISMATCH",
+        "QODER_CITATION_GRANULARITY_LOW",
+        "QODER_API_AGGREGATION_LOW",
+        "QODER_PAGE_DUMP"
+      ],
+      "claim_coverage": {
+        "covered_claims": 493,
+        "total_claims": 917,
+        "coverage_ratio": 0.5376226826608506
+      },
+      "longform": {
+        "scope": "same-repository",
+        "reference": "ai-testing",
+        "reference_metrics": {
+          "pages": 70,
+          "median_lines": 502.5,
+          "section_links": 1042,
+          "section_pending_blocks": 0,
+          "eligible_sections": 810,
+          "sourced_sections": 582,
+          "pages_with_section_links": 70
+        },
+        "candidate": {
+          "pages": 74,
+          "median_lines": 128.5,
+          "section_links": 251,
+          "section_pending_blocks": 442,
+          "eligible_sections": 693,
+          "sourced_sections": 251,
+          "pages_with_section_links": 58
+        }
+      },
+      "same_repo_compare": "NOT_READY",
+      "candidate_sha256": "ecf542ac295a4847b47ff2e6839d04924e77c700a42c5e42e5e3d50a962602e3",
+      "artifacts": ".repo-agent-eval/matrix-20261204/ai-testing",
+      "published": false
+    },
+    {
+      "repo": "changesets",
+      "source_commit": "9ed41b089b170466cbbe0ca8ad8680a081a0676c",
+      "indexed_commit": "7a83f47446f2389fad9db959e3c487ddf63b5d2d",
+      "generator_commit": "289d3b8302ef47d9616fb92c4782938eb78f73d8",
+      "run_id": "real-20261204-r1",
+      "stage_results": {
+        "config": {
+          "exit": 0,
+          "seconds": 3.03
+        },
+        "init": {
+          "exit": 0,
+          "seconds": 19.59
+        },
+        "index": {
+          "exit": 0,
+          "seconds": 4.11
+        },
+        "generate": {
+          "exit": 0,
+          "seconds": 388.58
+        },
+        "verify": {
+          "exit": 1,
+          "seconds": 10.15
+        },
+        "compare": {
+          "exit": 2,
+          "seconds": 0.95
+        },
+        "cost": {
+          "exit": 0,
+          "seconds": 0.53
+        },
+        "release": {
+          "exit": 2,
+          "seconds": 0.65
+        }
+      },
+      "model": "MiniMax-M2.7",
+      "mode": "real",
+      "page_count": 74,
+      "page_calls": 74,
+      "successful_pages": 74,
+      "fallback_pages": 0,
+      "actual_tokens": 176829,
+      "estimated_usd": 0.176829,
+      "knowledge_modules": 26,
+      "knowledge_cards": 83,
+      "knowledge_schema_valid": true,
+      "strict": {
+        "total": 29,
+        "pass": 20,
+        "warn": 0,
+        "fail": 9,
+        "hard_gate_failures": 9,
+        "soft_gate_failures": 0
+      },
+      "strict_hard_codes": [
+        "QODER_MANIFEST_PATH_INVALID",
+        "QODER_PAGE_QUALITY_STATE_MISSING",
+        "QODER_UNRESOLVED_FACT_CONFLICT",
+        "QODER_REQUIRED_INVENTORY_MISSING",
+        "QODER_CITATION_FACT_COVERAGE_LOW",
+        "QODER_CITATION_RELEVANCE_MISMATCH",
+        "QODER_API_AGGREGATION_LOW",
+        "QODER_PAGE_DUMP"
+      ],
+      "claim_coverage": {
+        "covered_claims": 655,
+        "total_claims": 1006,
+        "coverage_ratio": 0.6510934393638171
+      },
+      "longform": {
+        "scope": "cross-repository structural reference",
+        "reference": "repo-agent",
+        "reference_metrics": {
+          "pages": 71,
+          "median_lines": 644,
+          "section_links": 1095,
+          "section_pending_blocks": 0,
+          "eligible_sections": 824,
+          "sourced_sections": 551,
+          "pages_with_section_links": 64
+        },
+        "candidate": {
+          "pages": 74,
+          "median_lines": 118.0,
+          "section_links": 439,
+          "section_pending_blocks": 246,
+          "eligible_sections": 685,
+          "sourced_sections": 439,
+          "pages_with_section_links": 74
+        }
+      },
+      "same_repo_compare": "NO_CANONICAL_QODER_BASELINE",
+      "candidate_sha256": "673d198207058f644a34245e418c770b807bb005718bf7817d26e78f015ea74e",
+      "artifacts": ".repo-agent-eval/matrix-20261204/changesets",
+      "published": false
+    },
+    {
+      "repo": "commonmark-spec",
+      "source_commit": "8a5f7646e9f67c3004f023d262b3e6b596afc2ed",
+      "indexed_commit": "1cb98223cbcde79bec7cdb2f86003775c946c148",
+      "generator_commit": "289d3b8302ef47d9616fb92c4782938eb78f73d8",
+      "run_id": "real-20261204-r1",
+      "stage_results": {
+        "config": {
+          "exit": 0,
+          "seconds": 8.18
+        },
+        "init": {
+          "exit": 0,
+          "seconds": 1.0
+        },
+        "index": {
+          "exit": 0,
+          "seconds": 1.31
+        },
+        "generate": {
+          "exit": 0,
+          "seconds": 407.95
+        },
+        "verify": {
+          "exit": 1,
+          "seconds": 9.76
+        },
+        "compare": {
+          "exit": 2,
+          "seconds": 1.23
+        },
+        "cost": {
+          "exit": 0,
+          "seconds": 0.64
+        },
+        "release": {
+          "exit": 2,
+          "seconds": 1.02
+        }
+      },
+      "model": "MiniMax-M2.7",
+      "mode": "real",
+      "page_count": 69,
+      "page_calls": 69,
+      "successful_pages": 69,
+      "fallback_pages": 0,
+      "actual_tokens": 161908,
+      "estimated_usd": 0.161908,
+      "knowledge_modules": 2,
+      "knowledge_cards": 10,
+      "knowledge_schema_valid": true,
+      "strict": {
+        "total": 29,
+        "pass": 20,
+        "warn": 0,
+        "fail": 9,
+        "hard_gate_failures": 9,
+        "soft_gate_failures": 0
+      },
+      "strict_hard_codes": [
+        "QODER_MANIFEST_PATH_INVALID",
+        "QODER_PAGE_QUALITY_STATE_MISSING",
+        "QODER_UNRESOLVED_FACT_CONFLICT",
+        "QODER_REQUIRED_INVENTORY_MISSING",
+        "QODER_CITATION_FACT_COVERAGE_LOW",
+        "QODER_CITATION_RELEVANCE_MISMATCH",
+        "QODER_API_AGGREGATION_LOW",
+        "QODER_PAGE_DUMP"
+      ],
+      "claim_coverage": {
+        "covered_claims": 588,
+        "total_claims": 846,
+        "coverage_ratio": 0.6950354609929078
+      },
+      "longform": {
+        "scope": "cross-repository structural reference",
+        "reference": "repo-agent",
+        "reference_metrics": {
+          "pages": 71,
+          "median_lines": 644,
+          "section_links": 1095,
+          "section_pending_blocks": 0,
+          "eligible_sections": 824,
+          "sourced_sections": 551,
+          "pages_with_section_links": 64
+        },
+        "candidate": {
+          "pages": 69,
+          "median_lines": 120,
+          "section_links": 401,
+          "section_pending_blocks": 240,
+          "eligible_sections": 641,
+          "sourced_sections": 401,
+          "pages_with_section_links": 64
+        }
+      },
+      "same_repo_compare": "NO_CANONICAL_QODER_BASELINE",
+      "candidate_sha256": "1d821833c8bcb0d5eab9e499c03970e222fdf0a79a4ecc2cc81fdab2c26c679b",
+      "artifacts": ".repo-agent-eval/matrix-20261204/commonmark-spec",
+      "published": false
+    },
+    {
+      "repo": "fastapi-realworld-example-app",
+      "source_commit": "029eb7781c60d5f563ee8990a0cbfb79b244538c",
+      "indexed_commit": "71ed799e4def54b4d3c765e0df6bc6c9a4bed779",
+      "generator_commit": "289d3b8302ef47d9616fb92c4782938eb78f73d8",
+      "run_id": "real-20261204-r1",
+      "stage_results": {
+        "config": {
+          "exit": 0,
+          "seconds": 1.86
+        },
+        "init": {
+          "exit": 0,
+          "seconds": 1.86
+        },
+        "index": {
+          "exit": 0,
+          "seconds": 0.76
+        },
+        "generate": {
+          "exit": 0,
+          "seconds": 511.98
+        },
+        "verify": {
+          "exit": 1,
+          "seconds": 29.58
+        },
+        "compare": {
+          "exit": 2,
+          "seconds": 0.77
+        },
+        "cost": {
+          "exit": 0,
+          "seconds": 0.54
+        },
+        "release": {
+          "exit": 2,
+          "seconds": 0.55
+        }
+      },
+      "model": "MiniMax-M2.7",
+      "mode": "real",
+      "page_count": 81,
+      "page_calls": 81,
+      "successful_pages": 81,
+      "fallback_pages": 0,
+      "actual_tokens": 206866,
+      "estimated_usd": 0.206866,
+      "knowledge_modules": 17,
+      "knowledge_cards": 54,
+      "knowledge_schema_valid": true,
+      "strict": {
+        "total": 29,
+        "pass": 21,
+        "warn": 0,
+        "fail": 8,
+        "hard_gate_failures": 8,
+        "soft_gate_failures": 0
+      },
+      "strict_hard_codes": [
+        "QODER_MANIFEST_PATH_INVALID",
+        "QODER_PAGE_QUALITY_STATE_MISSING",
+        "QODER_UNRESOLVED_FACT_CONFLICT",
+        "QODER_REQUIRED_INVENTORY_MISSING",
+        "QODER_CITATION_FACT_COVERAGE_LOW",
+        "QODER_CITATION_RELEVANCE_MISMATCH",
+        "QODER_PAGE_DUMP",
+        "QODER_PROSE_TOO_LOW"
+      ],
+      "claim_coverage": {
+        "covered_claims": 882,
+        "total_claims": 1598,
+        "coverage_ratio": 0.5519399249061326
+      },
+      "longform": {
+        "scope": "cross-repository structural reference",
+        "reference": "repo-agent",
+        "reference_metrics": {
+          "pages": 71,
+          "median_lines": 644,
+          "section_links": 1095,
+          "section_pending_blocks": 0,
+          "eligible_sections": 824,
+          "sourced_sections": 551,
+          "pages_with_section_links": 64
+        },
+        "candidate": {
+          "pages": 81,
+          "median_lines": 127,
+          "section_links": 500,
+          "section_pending_blocks": 235,
+          "eligible_sections": 735,
+          "sourced_sections": 500,
+          "pages_with_section_links": 81
+        }
+      },
+      "same_repo_compare": "NO_CANONICAL_QODER_BASELINE",
+      "candidate_sha256": "a1408eccc88471a701c8be23c16eaca0a2ac97b76940d412a86162fed726f638",
+      "artifacts": ".repo-agent-eval/matrix-20261204/fastapi-realworld-example-app",
+      "published": false
+    },
+    {
+      "repo": "react-redux-realworld-example-app",
+      "source_commit": "ee72eba4056392c95a27bc48d385d3f54ba38a18",
+      "indexed_commit": "81f0438e2e1fbce1085a111397283486700b9a19",
+      "generator_commit": "289d3b8302ef47d9616fb92c4782938eb78f73d8",
+      "run_id": "real-20261204-r1",
+      "stage_results": {
+        "config": {
+          "exit": 0,
+          "seconds": 2.57
+        },
+        "init": {
+          "exit": 0,
+          "seconds": 0.89
+        },
+        "index": {
+          "exit": 0,
+          "seconds": 0.68
+        },
+        "generate": {
+          "exit": 0,
+          "seconds": 436.89
+        },
+        "verify": {
+          "exit": 1,
+          "seconds": 22.61
+        },
+        "compare": {
+          "exit": 2,
+          "seconds": 1.49
+        },
+        "cost": {
+          "exit": 0,
+          "seconds": 1.84
+        },
+        "release": {
+          "exit": 2,
+          "seconds": 1.75
+        }
+      },
+      "model": "MiniMax-M2.7",
+      "mode": "real",
+      "page_count": 76,
+      "page_calls": 76,
+      "successful_pages": 76,
+      "fallback_pages": 0,
+      "actual_tokens": 188167,
+      "estimated_usd": 0.188167,
+      "knowledge_modules": 4,
+      "knowledge_cards": 16,
+      "knowledge_schema_valid": true,
+      "strict": {
+        "total": 29,
+        "pass": 18,
+        "warn": 0,
+        "fail": 11,
+        "hard_gate_failures": 11,
+        "soft_gate_failures": 0
+      },
+      "strict_hard_codes": [
+        "QODER_MANIFEST_PATH_INVALID",
+        "QODER_PAGE_QUALITY_STATE_MISSING",
+        "QODER_UNRESOLVED_FACT_CONFLICT",
+        "QODER_REQUIRED_INVENTORY_MISSING",
+        "QODER_CITATION_INVALID",
+        "QODER_CITATION_FACT_COVERAGE_LOW",
+        "QODER_CITATION_RELEVANCE_MISMATCH",
+        "QODER_FILE_REF_BROKEN",
+        "QODER_API_AGGREGATION_LOW",
+        "QODER_PAGE_DUMP"
+      ],
+      "claim_coverage": {
+        "covered_claims": 512,
+        "total_claims": 677,
+        "coverage_ratio": 0.7562776957163959
+      },
+      "longform": {
+        "scope": "cross-repository structural reference",
+        "reference": "repo-agent",
+        "reference_metrics": {
+          "pages": 71,
+          "median_lines": 644,
+          "section_links": 1095,
+          "section_pending_blocks": 0,
+          "eligible_sections": 824,
+          "sourced_sections": 551,
+          "pages_with_section_links": 64
+        },
+        "candidate": {
+          "pages": 76,
+          "median_lines": 130.0,
+          "section_links": 525,
+          "section_pending_blocks": 158,
+          "eligible_sections": 683,
+          "sourced_sections": 525,
+          "pages_with_section_links": 76
+        }
+      },
+      "same_repo_compare": "NO_CANONICAL_QODER_BASELINE",
+      "candidate_sha256": "d65d8c26b7733cc9a5fce68b45e2ebb9e6e71d175b50b961153e71212f546f09",
+      "artifacts": ".repo-agent-eval/matrix-20261204/react-redux-realworld-example-app",
+      "published": false
+    },
+    {
+      "repo": "repo-agent",
+      "source_commit": "289d3b8302ef47d9616fb92c4782938eb78f73d8",
+      "indexed_commit": "0d6533fafdd8e0cb8b51b4dd00df4de4bb4803b2",
+      "generator_commit": "289d3b8302ef47d9616fb92c4782938eb78f73d8",
+      "run_id": "real-20261204-r1",
+      "stage_results": {
+        "config": {
+          "exit": 0,
+          "seconds": 2.91
+        },
+        "init": {
+          "exit": 0,
+          "seconds": 123.64
+        },
+        "index": {
+          "exit": 0,
+          "seconds": 2.95
+        },
+        "generate": {
+          "exit": 0,
+          "seconds": 445.16
+        },
+        "verify": {
+          "exit": 1,
+          "seconds": 17.2
+        },
+        "compare": {
+          "exit": 2,
+          "seconds": 0.63
+        },
+        "cost": {
+          "exit": 0,
+          "seconds": 0.49
+        },
+        "release": {
+          "exit": 2,
+          "seconds": 0.6
+        }
+      },
+      "model": "MiniMax-M2.7",
+      "mode": "real",
+      "page_count": 80,
+      "page_calls": 80,
+      "successful_pages": 80,
+      "fallback_pages": 0,
+      "actual_tokens": 195604,
+      "estimated_usd": 0.195604,
+      "knowledge_modules": 24,
+      "knowledge_cards": 79,
+      "knowledge_schema_valid": true,
+      "strict": {
+        "total": 29,
+        "pass": 21,
+        "warn": 0,
+        "fail": 8,
+        "hard_gate_failures": 8,
+        "soft_gate_failures": 0
+      },
+      "strict_hard_codes": [
+        "QODER_MANIFEST_PATH_INVALID",
+        "QODER_PAGE_QUALITY_STATE_MISSING",
+        "QODER_UNRESOLVED_FACT_CONFLICT",
+        "QODER_REQUIRED_INVENTORY_MISSING",
+        "QODER_CITATION_FACT_COVERAGE_LOW",
+        "QODER_CITATION_RELEVANCE_MISMATCH",
+        "QODER_PAGE_DUMP",
+        "QODER_PROSE_TOO_LOW"
+      ],
+      "claim_coverage": {
+        "covered_claims": 592,
+        "total_claims": 1055,
+        "coverage_ratio": 0.5611374407582939
+      },
+      "longform": {
+        "scope": "same-repository",
+        "reference": "repo-agent",
+        "reference_metrics": {
+          "pages": 71,
+          "median_lines": 644,
+          "section_links": 1095,
+          "section_pending_blocks": 0,
+          "eligible_sections": 824,
+          "sourced_sections": 551,
+          "pages_with_section_links": 64
+        },
+        "candidate": {
+          "pages": 80,
+          "median_lines": 127.0,
+          "section_links": 364,
+          "section_pending_blocks": 374,
+          "eligible_sections": 738,
+          "sourced_sections": 364,
+          "pages_with_section_links": 74
+        }
+      },
+      "same_repo_compare": "NOT_READY",
+      "candidate_sha256": "675d822b8aca78e25a8f98bd0fbe6228c6b3286442adf1356f15ddf3003cc4b5",
+      "artifacts": ".repo-agent-eval/matrix-20261204/repo-agent",
+      "published": false
+    },
+    {
+      "repo": "whoami",
+      "source_commit": "1ce75d01b6978863647da42557a707a479da3a51",
+      "indexed_commit": "a957287ebcd0eb83c9cecd9768f35c288968d89c",
+      "generator_commit": "289d3b8302ef47d9616fb92c4782938eb78f73d8",
+      "run_id": "real-20261204-r1",
+      "stage_results": {
+        "config": {
+          "exit": 0,
+          "seconds": 3.65
+        },
+        "init": {
+          "exit": 0,
+          "seconds": 0.95
+        },
+        "index": {
+          "exit": 0,
+          "seconds": 0.86
+        },
+        "generate": {
+          "exit": 0,
+          "seconds": 381.41
+        },
+        "verify": {
+          "exit": 1,
+          "seconds": 5.44
+        },
+        "compare": {
+          "exit": 2,
+          "seconds": 0.6
+        },
+        "cost": {
+          "exit": 0,
+          "seconds": 0.45
+        },
+        "release": {
+          "exit": 2,
+          "seconds": 0.52
+        }
+      },
+      "model": "MiniMax-M2.7",
+      "mode": "real",
+      "page_count": 71,
+      "page_calls": 71,
+      "successful_pages": 71,
+      "fallback_pages": 0,
+      "actual_tokens": 173961,
+      "estimated_usd": 0.173961,
+      "knowledge_modules": 2,
+      "knowledge_cards": 10,
+      "knowledge_schema_valid": true,
+      "strict": {
+        "total": 29,
+        "pass": 20,
+        "warn": 0,
+        "fail": 9,
+        "hard_gate_failures": 9,
+        "soft_gate_failures": 0
+      },
+      "strict_hard_codes": [
+        "QODER_MANIFEST_PATH_INVALID",
+        "QODER_PAGE_QUALITY_STATE_MISSING",
+        "QODER_UNRESOLVED_FACT_CONFLICT",
+        "QODER_REQUIRED_INVENTORY_MISSING",
+        "QODER_CITATION_FACT_COVERAGE_LOW",
+        "QODER_CITATION_RELEVANCE_MISMATCH",
+        "QODER_API_AGGREGATION_LOW",
+        "QODER_PAGE_DUMP"
+      ],
+      "claim_coverage": {
+        "covered_claims": 626,
+        "total_claims": 1040,
+        "coverage_ratio": 0.6019230769230769
+      },
+      "longform": {
+        "scope": "cross-repository structural reference",
+        "reference": "repo-agent",
+        "reference_metrics": {
+          "pages": 71,
+          "median_lines": 644,
+          "section_links": 1095,
+          "section_pending_blocks": 0,
+          "eligible_sections": 824,
+          "sourced_sections": 551,
+          "pages_with_section_links": 64
+        },
+        "candidate": {
+          "pages": 71,
+          "median_lines": 128,
+          "section_links": 453,
+          "section_pending_blocks": 195,
+          "eligible_sections": 651,
+          "sourced_sections": 453,
+          "pages_with_section_links": 71
+        }
+      },
+      "same_repo_compare": "NO_CANONICAL_QODER_BASELINE",
+      "candidate_sha256": "6fa809d391ad732f1ac7280d39d9528a6254373728bbcbd7cff02f0ec8e4f065",
+      "artifacts": ".repo-agent-eval/matrix-20261204/whoami",
+      "published": false
+    }
+  ]
+}
