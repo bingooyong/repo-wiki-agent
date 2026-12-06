@@ -20,7 +20,10 @@
   "subtasks": [],
   "children": [],
   "parent": "11-22-qoder-plus-roadmap",
-  "relatedFiles": [],
-  "notes": "",
+  "relatedFiles": [
+    "docs/handoffs/repo-wiki-2026-12-06-composer-closeout-handoff.md",
+    "HANDOFF.md"
+  ],
+  "notes": "2026-12-06 本地代码与交接收尾。Composer 已集成为 e8e9b82，基线 be30f98 上 363 项定向测试通过。R3 严格复验仍为 NOT_READY，真实候选恢复、人工复核与 READY 发布待完成。交接见 docs/handoffs/repo-wiki-2026-12-06-composer-closeout-handoff.md。",
   "meta": {}
 }
