@@ -132,6 +132,9 @@ class TestPersistPlan:
 
         assert "navigation_tree" in data
         assert len(data["navigation_tree"]) > 0
+        assert data["reading_paths"] == [
+            path.model_dump(mode="json") for path in sample_manifest.reading_paths
+        ]
 
     def test_persist_with_custom_run_id(self, tmp_path: Path, sample_manifest):
         """Test persist with custom run_id."""

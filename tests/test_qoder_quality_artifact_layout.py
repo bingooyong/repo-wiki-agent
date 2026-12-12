@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 from repo_wiki.cli import _resolve_verify_root
 from repo_wiki.verifier.qoder_strict_verifier import QoderLikeVerifierService
@@ -116,3 +117,33 @@ def test_verify_output_eval_root_selects_latest_run(tmp_path: Path) -> None:
 
     resolved = _resolve_verify_root(tmp_path, str(eval_root))
     assert resolved == newer.resolve()
+
+
+def test_generation_quality_report_has_one_canonical_page_container() -> None:
+    """Generated sidecars must not publish the same page state twice."""
+    from repo_wiki.orchestration.quality_artifacts import build_generation_quality_documents
+
+    page = SimpleNamespace(
+        output_path="docs/overview.md",
+        page_id="overview",
+        category="overview",
+        title="Overview",
+    )
+    registry, quality = build_generation_quality_documents(
+        run_id="run-quality",
+        profile_name="qoder-like",
+        content_dir=Path("/nonexistent"),
+        plan_pages=[page],
+        written_files=["overview.md"],
+        content_stats={
+            "path_mappings": [{"source_path": "docs/overview.md", "relative_path": "overview.md"}]
+        },
+        composition_page_metadata=[{"source_path": "docs/overview.md", "generation_mode": "llm"}],
+        failed_pages=[],
+        quality_warnings=[],
+        llm_summary={"mode": "llm"},
+    )
+
+    assert len(registry["pages"]) == 1
+    assert len(quality["page_quality"]) == 1
+    assert "pages" not in quality

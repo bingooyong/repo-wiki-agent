@@ -1,0 +1,249 @@
+{
+  "repo-agent": {
+    "source_commit": "39da1d894b2f52d6760ccc305384a36c54aae3e1",
+    "baseline_sha256": "7be0fe30a45c2e1349d8e824144e0ab7def4ee3e5675c2cf1bc9d9144e527dc6",
+    "schema": {
+      "valid": true,
+      "errors": [],
+      "module_count": 23,
+      "unknown_card_types": []
+    },
+    "module_count": {
+      "baseline": 40,
+      "generated": 23
+    },
+    "baseline_modules_with_exact_scope_member": 15,
+    "baseline_modules_without_exact_scope_member": [
+      "ai_source_of_truth",
+      "ci",
+      "docs",
+      "generator",
+      "generator/content_composers",
+      "generator/diagram_generators",
+      "generator/infrastructure",
+      "generator/orchestration_engine",
+      "generator/shared_assets",
+      "llm_providers/config_models_diagnostics",
+      "llm_providers/infra_retry_budget_cache",
+      "llm_providers/providers_and_adapters",
+      "orchestration/eval_trend_cost",
+      "orchestration/quality_gates",
+      "orchestration/release_publishing",
+      "orchestration/scheduler_invalidation",
+      "orchestration/state_machine",
+      "planner/llm_planners",
+      "planner/topic_planners",
+      "scanner/repository_scanning",
+      "templates",
+      "tests",
+      "verifier/baseline_registries",
+      "verifier/quality_and_parity",
+      "verifier/review_matrices"
+    ],
+    "coverage_gap_explanation": "The exporter follows sanitized scanner scopes and does not synthesize documentation-only, fixture, or empty taxonomy modules. Missing baseline scopes are retained for review.",
+    "card_type_counts": {
+      "baseline": {
+        "architecture_design": 40,
+        "build_system": 1,
+        "coding_conventions": 38,
+        "configuration_system": 1,
+        "dependency_management": 1,
+        "error_handling": 1,
+        "frontend_style": 1,
+        "logging_system": 1,
+        "overview": 40,
+        "tech_stack": 38,
+        "unique_setup_and_commands": 13
+      },
+      "generated": {
+        "architecture_design": 23,
+        "build_system": 1,
+        "coding_conventions": 1,
+        "configuration_system": 1,
+        "dependency_management": 1,
+        "error_handling": 1,
+        "logging_system": 1,
+        "overview": 23,
+        "tech_stack": 22,
+        "unique_setup_and_commands": 2
+      }
+    },
+    "card_type_coverage": 0.9090909090909091,
+    "relation_count": 100,
+    "relation_reason_coverage": 1.0,
+    "unique_import_sample": [
+      {
+        "source": "repo_wiki/orchestration/service.py",
+        "line": 27,
+        "statement": "from repo_wiki.graph.service import build_graph_artifacts",
+        "target": "repo_wiki/graph/service.py"
+      },
+      {
+        "source": "repo_wiki/retrieval/service.py",
+        "line": 9,
+        "statement": "from repo_wiki.core.config import RepoWikiConfig",
+        "target": "repo_wiki/core/config.py"
+      },
+      {
+        "source": "repo_wiki/cli.py",
+        "line": 15,
+        "statement": "from repo_wiki.llm import resolve_llm_config",
+        "target": "repo_wiki/llm/__init__.py"
+      },
+      {
+        "source": "repo_wiki/scanner/artifacts.py",
+        "line": 8,
+        "statement": "from repo_wiki.generator.io import ensure_dir",
+        "target": "repo_wiki/generator/io.py"
+      },
+      {
+        "source": "repo_wiki/indexer/indexing.py",
+        "line": 12,
+        "statement": "from repo_wiki.generator.io import relpath",
+        "target": "repo_wiki/generator/io.py"
+      },
+      {
+        "source": "repo_wiki/llm/qoder_like_provider.py",
+        "line": 16,
+        "statement": "from repo_wiki.core.logging import info",
+        "target": "repo_wiki/core/logging.py"
+      },
+      {
+        "source": "scripts/large_repo_benchmark.py",
+        "line": 157,
+        "statement": "from repo_wiki.knowledge_plan import generate_plan",
+        "target": "repo_wiki/knowledge_plan/__init__.py"
+      },
+      {
+        "source": "repo_wiki/scanner/artifacts.py",
+        "line": 7,
+        "statement": "from repo_wiki.core.contracts import RepositorySnapshot",
+        "target": "repo_wiki/core/contracts.py"
+      },
+      {
+        "source": "repo_wiki/retrieval/service.py",
+        "line": 11,
+        "statement": "from repo_wiki.generator.io import read_json",
+        "target": "repo_wiki/generator/io.py"
+      },
+      {
+        "source": "repo_wiki/evidence/page_evidence_scorer.py",
+        "line": 28,
+        "statement": "from repo_wiki.planner.schema import WikiPagePlan",
+        "target": "repo_wiki/planner/schema.py"
+      }
+    ],
+    "skipped_card_count": 44
+  },
+  "ai-testing": {
+    "source_commit": "e7f9e98ca3b6265901495e8fe63632f1705be58f",
+    "baseline_sha256": "4b50141cbac5103100bf6b65c494e66254ca105eafeaaa3dedc194dbde88e788",
+    "schema": {
+      "valid": true,
+      "errors": [],
+      "module_count": 8,
+      "unknown_card_types": []
+    },
+    "module_count": {
+      "baseline": 15,
+      "generated": 8
+    },
+    "baseline_modules_with_exact_scope_member": 7,
+    "baseline_modules_without_exact_scope_member": [
+      "docs",
+      "product_packs",
+      "skills",
+      "test_os_core/agent_orchestrator",
+      "test_os_core/execution_engine",
+      "test_os_core/knowledge_onboarding",
+      "test_os_core/support_modules",
+      "tests"
+    ],
+    "coverage_gap_explanation": "The exporter follows sanitized scanner scopes and does not synthesize documentation-only, fixture, or empty taxonomy modules. Missing baseline scopes are retained for review.",
+    "card_type_counts": {
+      "baseline": {
+        "architecture_design": 15,
+        "build_system": 1,
+        "coding_conventions": 14,
+        "configuration_system": 1,
+        "dependency_management": 1,
+        "error_handling": 1,
+        "logging_system": 1,
+        "overview": 15,
+        "tech_stack": 14,
+        "unique_setup_and_commands": 7
+      },
+      "generated": {
+        "architecture_design": 8,
+        "build_system": 1,
+        "coding_conventions": 1,
+        "configuration_system": 1,
+        "dependency_management": 1,
+        "error_handling": 1,
+        "overview": 8,
+        "tech_stack": 7,
+        "unique_setup_and_commands": 1
+      }
+    },
+    "card_type_coverage": 0.9,
+    "relation_count": 18,
+    "relation_reason_coverage": 1.0,
+    "unique_import_sample": [
+      {
+        "source": "test_os/shell/renderer.py",
+        "line": 4,
+        "statement": "from test_os.workers.base_worker import WorkerStreamEvent",
+        "target": "test_os/workers/base_worker.py"
+      },
+      {
+        "source": "scripts/check_ai_evaluation.py",
+        "line": 26,
+        "statement": "from test_os.http_evidence import read_http_evidence",
+        "target": "test_os/http_evidence.py"
+      },
+      {
+        "source": "test_os/prompts/agent_prompts.py",
+        "line": 6,
+        "statement": "from test_os.contracts import BugTriageAgentOutput",
+        "target": "test_os/contracts.py"
+      },
+      {
+        "source": "test_os/agents.py",
+        "line": 46,
+        "statement": "from test_os.prompts.agent_prompts import bug_triage_prompt",
+        "target": "test_os/prompts/agent_prompts.py"
+      },
+      {
+        "source": "test_os/shell/commands.py",
+        "line": 6,
+        "statement": "from test_os.contracts import StageResult",
+        "target": "test_os/contracts.py"
+      },
+      {
+        "source": "test_os/agent_loop.py",
+        "line": 2137,
+        "statement": "from test_os.workers.base_worker import redact_sensitive_values",
+        "target": "test_os/workers/base_worker.py"
+      },
+      {
+        "source": "test_os/workers/base_worker.py",
+        "line": 13,
+        "statement": "from test_os.contracts import StrictModel",
+        "target": "test_os/contracts.py"
+      },
+      {
+        "source": "test_os/cli.py",
+        "line": 902,
+        "statement": "from test_os.shell.repl import InteractiveShell",
+        "target": "test_os/shell/repl.py"
+      },
+      {
+        "source": "test_os/prompts/agent_prompts.py",
+        "line": 19,
+        "statement": "from test_os.workers.base_worker import WorkerPrompt",
+        "target": "test_os/workers/base_worker.py"
+      }
+    ],
+    "skipped_card_count": 16
+  }
+}

@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -10,7 +10,11 @@ resolution-markers = [
 ]
 
 [manifest]
-constraints = [{ name = "idna", specifier = ">=3.15" }]
+constraints = [
+    { name = "aiohttp", specifier = ">=3.14.4" },
+    { name = "idna", specifier = ">=3.15" },
+    { name = "opentelemetry-api", specifier = ">=1.45.1" },
+]
 
 [[package]]
 name = "aiohappyeyeballs"
@@ -2511,6 +2515,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
+    { name = "markdown-it-py" },
     { name = "pathspec" },
     { name = "pydantic" },
     { name = "pytest-asyncio" },
@@ -2535,6 +2540,7 @@ vector = [
 requires-dist = [
     { name = "chromadb", marker = "extra == 'vector'", specifier = ">=0.5.0" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "markdown-it-py", specifier = ">=2.2" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.8" },
     { name = "pathspec", specifier = ">=0.12" },
     { name = "pydantic", specifier = ">=2.7" },

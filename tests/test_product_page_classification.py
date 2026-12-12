@@ -237,6 +237,47 @@ def test_plan_does_not_emit_docs_as_core_service_page(tmp_path: Path) -> None:
     assert offenders == []
 
 
+def test_process_trees_are_pruned_while_test_models_remain_evidence(tmp_path: Path) -> None:
+    app = tmp_path / "app"
+    tests = tmp_path / "tests"
+    trellis = tmp_path / ".trellis"
+    app.mkdir()
+    tests.mkdir()
+    trellis.mkdir()
+    (app / "models.py").write_text("class ProductModel(BaseModel):\n    pass\n", encoding="utf-8")
+    (tests / "test_models.py").write_text(
+        "class TestOnlyModel(BaseModel):\n    pass\n", encoding="utf-8"
+    )
+    (trellis / "workflow.py").write_text(
+        "class WorkflowModel(BaseModel):\n    pass\n", encoding="utf-8"
+    )
+
+    cfg = RepoWikiConfig.model_validate({"project": {"root": str(tmp_path)}})
+    snapshot, scanned_files = RepositoryScanner(cfg).scan_with_files()
+
+    scanned_paths = {file.path.as_posix() for file in scanned_files}
+    assert "app/models.py" in scanned_paths
+    assert "tests/test_models.py" in scanned_paths
+    assert not any(path.startswith(".trellis/") for path in scanned_paths)
+
+    pages = (
+        RuleFirstPlanner(
+            RepositoryIdentity(name="fixture", display_name="Fixture", root_path=str(tmp_path)),
+            snapshot,
+        )
+        .generate()
+        .pages
+    )
+    model_sources = {
+        model
+        for page in pages
+        if page.category == WikiTaxonomyCategory.DATA_MODELS
+        for model in page.source_requirements.data_models
+    }
+    assert "ProductModel" in model_sources
+    assert "TestOnlyModel" not in model_sources
+
+
 def test_plan_emits_inventory_backed_gateway_agent_frontend_and_mesh() -> None:
     snapshot = _snapshot(
         modules=[

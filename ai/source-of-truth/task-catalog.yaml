@@ -12,7 +12,7 @@ commands:
   eval_layout_report: repo-wiki eval-layout-report --output .repo-agent-eval
   cost_estimate: repo-wiki cost-estimate
   config: repo-wiki config --ci
-  extension_update_default: uv run repo-wiki generate --profile qoder-like
+  extension_update_default: uv run repo-wiki generate --profile qoder-like --output .repo-agent-eval
 
 module_references:
   - repo_wiki

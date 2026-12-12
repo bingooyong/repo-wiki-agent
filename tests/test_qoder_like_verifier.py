@@ -815,6 +815,80 @@ The billing service handles payments and subscriptions.
         hard_codes = result.get("hard_gate_codes", [])
         assert "QODER_CITATION_RELEVANCE_MISMATCH" in hard_codes
 
+    def test_citation_relevance_does_not_treat_repo_package_as_database(self, tmp_path):
+        content_dir = tmp_path / "content"
+        content_dir.mkdir()
+        (content_dir / "database-overview.md").write_text(
+            "# Database\n\n<cite>repo_wiki/config.py:216-224</cite>\n", encoding="utf-8"
+        )
+
+        check = QoderLikeVerifierService(tmp_path, strict=True)._check_qoder_citation_relevance()
+
+        assert check.status == "PASS"
+
+    def test_citation_relevance_allows_security_api_page_to_cite_auth(self, tmp_path):
+        content_dir = tmp_path / "content"
+        content_dir.mkdir()
+        (content_dir / "API安全.md").write_text(
+            "# API 安全\n\n<cite>repo_wiki/auth_error_convention_generator.py:1</cite>\n",
+            encoding="utf-8",
+        )
+
+        check = QoderLikeVerifierService(tmp_path, strict=True)._check_qoder_citation_relevance()
+
+        assert check.status == "PASS"
+
+    def test_citation_relevance_does_not_treat_generic_models_as_data_models(self, tmp_path):
+        content_dir = tmp_path / "content"
+        content_dir.mkdir()
+        (content_dir / "身份认证.md").write_text(
+            "# 身份认证\n\n<cite>repo_wiki/llm/models.py:1</cite>\n", encoding="utf-8"
+        )
+
+        check = QoderLikeVerifierService(tmp_path, strict=True)._check_qoder_citation_relevance()
+
+        assert check.status == "PASS"
+
+    def test_citation_relevance_does_not_treat_migration_as_exclusive_data_model(self, tmp_path):
+        content_dir = tmp_path / "content"
+        content_dir.mkdir()
+        (content_dir / "数据迁移策略.md").write_text(
+            "# 数据迁移策略\n\n<cite>repo_wiki/scanner/database_migrations.py:1</cite>\n",
+            encoding="utf-8",
+        )
+
+        check = QoderLikeVerifierService(tmp_path, strict=True)._check_qoder_citation_relevance()
+
+        assert check.status == "PASS"
+
+    def test_citation_relevance_keeps_manifest_evidence_roots_hard_failure(self, tmp_path):
+        content_dir = tmp_path / "content"
+        content_dir.mkdir()
+        (content_dir / "billing-overview.md").write_text(
+            "# Billing\n\n<cite>src/auth/session.py:1</cite>\n", encoding="utf-8"
+        )
+        (tmp_path / "manifest.json").write_text(
+            json.dumps(
+                {
+                    "page_registry": [
+                        {
+                            "path": "billing-overview.md",
+                            "evidence_roots": ["src/billing"],
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        check = QoderLikeVerifierService(tmp_path, strict=True)._check_qoder_citation_relevance()
+
+        assert check.status == "FAIL"
+        assert check.reason_code == "QODER_CITATION_RELEVANCE_MISMATCH"
+        assert check.details["mismatches"][0]["reason"] == (
+            "primary citation outside declared evidence_roots"
+        )
+
 
 class TestMermaidCoverageGates:
     """Tests for API/service Mermaid coverage hard gates."""
@@ -1011,8 +1085,8 @@ The billing service handles payments.
         content_dir = tmp_path / "content"
         content_dir.mkdir()
 
-        # Create API page citing billing and auth implementation
-        (content_dir / "api-overview.md").write_text("""# API Overview
+        # Create billing page citing two unrelated, explicit domains.
+        (content_dir / "billing-overview.md").write_text("""# Billing Overview
 
 ## Services
 
@@ -1198,6 +1272,32 @@ class TestG005SecondRoundVerifierClosure:
         assert "QODER_REQUIRED_INVENTORY_MISSING" in hard_codes
         assert "QODER_CONFLICT_ARTIFACT_MISSING" in hard_codes
 
+    def test_empty_declared_inventory_is_not_treated_as_missing(self, tmp_path):
+        """A scanned empty category is truthful; an absent category remains a hard failure."""
+        run_dir, _, meta_dir = self._write_complete_run(tmp_path)
+        for path in meta_dir.glob("*inventory*.json"):
+            path.unlink()
+        (meta_dir / "service-registry.json").unlink()
+        (meta_dir / "source-inventory.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "repo_agent.source_inventory/1.0",
+                    "services": [],
+                    "api_surfaces": [],
+                    "data_models": [],
+                    "runtime_entrypoints": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        verifier = QoderLikeVerifierService(run_dir, strict=True)
+        facts = verifier._check_qoder_critical_false_facts()
+        owners = verifier._check_qoder_owner_inventory_coverage()
+
+        assert facts.status == "PASS"
+        assert owners.status == "PASS"
+
     def test_fact_conflicts_without_canonical_source_docs_report_fails(self, tmp_path):
         run_dir, _, meta_dir = self._write_complete_run(tmp_path)
         (meta_dir / "source-docs-conflicts.json").unlink()
@@ -1281,6 +1381,17 @@ class TestG005SecondRoundVerifierClosure:
         )
         result = QoderLikeVerifierService(run_dir, strict=True).verify(ci=True)
         assert "QODER_CRITICAL_FALSE_FACT" in result.get("hard_gate_codes", [])
+
+    def test_structured_names_in_source_excerpts_are_not_page_claims(self, tmp_path):
+        run_dir, page, _ = self._write_complete_run(tmp_path)
+        page.write_text(
+            page.read_text(encoding="utf-8")
+            + "\n```python\n# High-frequency model name patterns\n"
+            + "# Copy the ghost-service service from the fixture\n```\n",
+            encoding="utf-8",
+        )
+        verifier = QoderLikeVerifierService(run_dir, strict=True)
+        assert verifier._check_qoder_critical_false_facts().status == "PASS"
 
     def test_false_auth_and_data_relationship_claims_fail(self, tmp_path):
         run_dir, page, _ = self._write_complete_run(tmp_path)

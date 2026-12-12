@@ -20,6 +20,28 @@ from repo_wiki.scanner.repository_scanner import RepositoryScanner
 class TestDatabaseMigrationExtractor:
     """Tests for DatabaseMigrationExtractor."""
 
+    def test_excludes_test_and_scanner_pseudo_sql_but_keeps_product_migration(
+        self, tmp_path: Path
+    ) -> None:
+        (tmp_path / "migrations").mkdir()
+        (tmp_path / "migrations" / "001_users.sql").write_text(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY);", encoding="utf-8"
+        )
+        fixture = tmp_path / "tests" / "fixtures"
+        fixture.mkdir(parents=True)
+        (fixture / "sample.sql").write_text(
+            "CREATE TABLE fixture_only (id INTEGER PRIMARY KEY);", encoding="utf-8"
+        )
+        pseudo_source = tmp_path / "repo_wiki" / "scanner"
+        pseudo_source.mkdir(parents=True)
+        (pseudo_source / "database_migrations.py").write_text(
+            "CREATE TABLE parser_example (id INTEGER PRIMARY KEY);", encoding="utf-8"
+        )
+
+        schema_evolution = DatabaseMigrationExtractor(tmp_path).extract()
+
+        assert [table.name for table in schema_evolution.tables] == ["users"]
+
     def test_extract_simple_create_table(self, tmp_path: Path) -> None:
         """Test extraction of a simple CREATE TABLE statement."""
         # Create a migration file

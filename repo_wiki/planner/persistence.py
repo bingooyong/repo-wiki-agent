@@ -174,19 +174,8 @@ def _write_manifest(
         },
         "page_count": plan.page_count(),
         "navigation_tree": _nav_node_to_dict(plan.navigation_tree),
-        "pages": [
-            {
-                "page_id": p.page_id,
-                "title": p.title,
-                "category": p.category.value,
-                "parent": p.parent,
-                "output_path": p.output_path,
-                "generation_mode": p.generation_mode.value,
-                "sort_order": p.sort_order,
-                "tags": p.tags,
-            }
-            for p in plan.pages
-        ],
+        "reading_paths": [route.model_dump(mode="json") for route in plan.reading_paths],
+        "pages": [page.model_dump(mode="json") for page in plan.pages],
     }
 
     manifest_path.write_text(

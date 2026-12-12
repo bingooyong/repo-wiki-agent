@@ -45,6 +45,24 @@ class TestReleaseMetaFixturesValid:
         assert "unknown meta filename" in errors[0]
         assert "known:" in errors[0]
 
+    def test_source_docs_conflicts_sidecar_is_strictly_validated(self) -> None:
+        payload = {
+            "schema_version": "source-docs-conflict-resolver-v1",
+            "generated_at": "2026-12-04T00:00:00Z",
+            "summary": {
+                "resolved_count": 0,
+                "deferred_count": 0,
+                "flagged_count": 0,
+                "total_items": 0,
+            },
+            "resolved_items": [],
+            "deferred_items": [],
+            "flagged_items": [],
+        }
+        assert rms.validate_meta_file("source-docs-conflicts.json", payload) == []
+        payload["summary"]["total_items"] = "zero"
+        assert rms.validate_meta_file("source-docs-conflicts.json", payload)
+
 
 class TestReleaseMetaInvalid:
     def test_wrong_navigation_schema_version(self) -> None:
@@ -73,5 +91,12 @@ class TestQoderInvariantCrossCheck:
                 encoding="utf-8"
             )
         )
-        required = set(inv["meta_repowiki_metadata"]["required_top_level_keys"])
-        assert required == rms.QODER_REPOWIKI_METADATA_REQUIRED_KEYS
+        meta_inv = inv["meta_repowiki_metadata"]
+        required = set(meta_inv["required_top_level_keys"])
+        optional = set(meta_inv.get("optional_top_level_keys", []))
+        # The observed Qoder reference may omit keys (subsystem IA exports only carry
+        # a subset), but every key the release validator requires must be accounted
+        # for in the fixture, and the fixture must not invent keys outside the schema.
+        assert required <= rms.QODER_REPOWIKI_METADATA_REQUIRED_KEYS
+        assert required | optional == rms.QODER_REPOWIKI_METADATA_REQUIRED_KEYS
+        assert not required & optional

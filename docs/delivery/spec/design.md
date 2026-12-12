@@ -244,4 +244,4 @@ Evidence Builder (Phase 23) 提供 file/line citations，Citation Verifier (Phas
 
 > 详见 [spec.md](./spec.md) 项目规格定义。
 > 详见 [requirements.md](./requirements.md) 功能需求定义。
-> 详见 [tasks.md](./tasks.md) 交付任务定义。
+> 当前交付任务与依赖见 [Trellis 路线图](../../../.trellis/tasks/11-22-qoder-plus-roadmap/prd.md)。

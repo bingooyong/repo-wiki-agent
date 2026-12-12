@@ -62,6 +62,38 @@ class OutputConfig(BaseModel):
     claude_dir: str = ".claude/"
 
 
+class CitationGranularityConfig(BaseModel):
+    """HARD granularity thresholds for the qoder-citation-granularity gate (page-level)."""
+
+    min_link_form_coverage: float = Field(
+        default=0.9,
+        ge=0.0,
+        le=1.0,
+        description="Minimum share of pages with at least one file:// citation link.",
+    )
+    min_line_anchor_coverage: float = Field(
+        default=0.9,
+        ge=0.0,
+        le=1.0,
+        description="Minimum share of pages with at least one #L line-range anchor.",
+    )
+    min_section_source_coverage: float = Field(
+        default=0.9,
+        ge=0.0,
+        le=1.0,
+        description="Minimum share of pages with at least one 章节来源 block carrying links.",
+    )
+    min_diagram_source_coverage: float = Field(
+        default=0.9,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Minimum share of pages where every mermaid block has a 图表来源 block "
+            "with links (pages without mermaid count as covered)."
+        ),
+    )
+
+
 class QoderLikeConfig(BaseModel):
     """Sizing for isolated qoder-like eval generation (page-plan floor and cap)."""
 
@@ -76,6 +108,20 @@ class QoderLikeConfig(BaseModel):
         ge=1,
         le=2000,
         description="Upper bound on planned pages for qoder-like curation (env may override).",
+    )
+    min_llm_success_ratio: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Minimum share of pages composed by a real LLM for a run to be READY. "
+            "Below it the run is NOT_READY (FALLBACK_ONLY_RUN). Env "
+            "REPO_WIKI_QODER_LIKE_MIN_LLM_SUCCESS_RATIO overrides YAML."
+        ),
+    )
+    citation_granularity: CitationGranularityConfig = Field(
+        default_factory=CitationGranularityConfig,
+        description="HARD citation granularity thresholds for the qoder-like strict verifier.",
     )
 
 

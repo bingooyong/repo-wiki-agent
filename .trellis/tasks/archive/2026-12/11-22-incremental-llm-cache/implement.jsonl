@@ -1,0 +1,8 @@
+{"file":"repo_wiki/orchestration/generation_invalidation.py","reason":"依赖文件指纹、页面失效报告和知识卡缓存"}
+{"file":"repo_wiki/generator/composer_cache.py","reason":"完整 LLM 输入缓存键和统计"}
+{"file":"repo_wiki/generator/manual_regions.py","reason":"人工编辑区恢复和 marker 解析"}
+{"file":"repo_wiki/orchestration/service.py","reason":"增量 compose、manifest/report、缓存命中与预检"}
+{"file":"repo_wiki/verifier/service.py","reason":"人工 marker 验证门禁"}
+{"file":"repo_wiki/verifier/qoder_strict_verifier.py","reason":"qoder-like marker 验证门禁"}
+{"file":"repo_wiki/cli.py","reason":"cost-estimate 和 improve-status 增量成本输出"}
+{"file":"tests/test_incremental_llm_update.py","reason":"增量、缓存、人工区块和知识卡回归测试"}

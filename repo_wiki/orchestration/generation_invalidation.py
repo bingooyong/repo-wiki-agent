@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from repo_wiki.generator.io import read_yamlish, stable_hash
 from repo_wiki.orchestration.generation_state import (
     GenerationStateMachine,
     PageState,
@@ -66,7 +67,7 @@ def get_git_diff(
 
         # Get list of changed files
         result = subprocess.run(
-            ["git", "diff", "--name-status", base_ref],
+            ["git", "-c", "core.quotepath=false", "diff", "--name-status", base_ref, "--"],
             cwd=str(root),
             capture_output=True,
             text=True,
@@ -102,7 +103,7 @@ def get_git_diff(
 
             if status == "D":
                 deleted_files.append(path)
-            elif status == "R":
+            elif status.startswith("R"):
                 # Renamed: parts[1]=old, parts[2]=new
                 if len(parts) >= 3:
                     renamed_files[parts[1]] = parts[2]
@@ -110,7 +111,7 @@ def get_git_diff(
                 changed_files.append(path)
 
         untracked = subprocess.run(
-            ["git", "ls-files", "--others", "--exclude-standard"],
+            ["git", "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"],
             cwd=str(root),
             capture_output=True,
             text=True,
@@ -142,6 +143,169 @@ def get_git_diff(
             commit_range=None,
             is_clean=True,
         )
+
+
+def page_dependency_files(
+    pages: list[Any], bindings: dict[str, Any], snapshot: Any, file_hashes: dict[str, str]
+) -> dict[str, set[str]]:
+    """Index scanned module files, explicitly requested files and bound evidence by page."""
+    by_module = {}
+    for module in snapshot.modules:
+        prefix = module.path.rstrip("/")
+        by_module[module.name] = {
+            path
+            for path in file_hashes
+            if prefix in {"", "."} or path == prefix or path.startswith(prefix + "/")
+        }
+    direct: dict[str, set[str]] = {}
+    for page in pages:
+        req = page.source_requirements
+        paths = set(req.files)
+        for name in req.modules:
+            paths.update(by_module.get(name, ()))
+        for endpoint in snapshot.endpoints:
+            if (
+                endpoint.path in req.endpoints
+                or f"{endpoint.method} {endpoint.path}" in req.endpoints
+            ):
+                paths.add(endpoint.file_path)
+        paths.update(
+            model.file_path for model in snapshot.data_models if model.name in req.data_models
+        )
+        binding = bindings.get(page.page_id)
+        if binding:
+            paths.update(candidate.span.file_path for candidate in binding.candidates)
+        direct[page.page_id] = paths
+    # A category index depends on its descendants, including nested aggregates.
+    parents = {page.page_id: page.parent for page in pages}
+    dependencies = {key: set(paths) for key, paths in direct.items()}
+    for page_id, paths in direct.items():
+        parent = parents[page_id]
+        seen = {page_id}
+        while parent in parents and parent not in seen:
+            dependencies[parent].update(paths)
+            seen.add(parent)
+            parent = parents[parent]
+    return dependencies
+
+
+def dependency_fingerprint(paths: set[str], file_hashes: dict[str, str]) -> str:
+    return stable_hash({path: file_hashes.get(path) for path in sorted(paths)})
+
+
+def finalize_knowledge_card_cache(
+    run_dir: Path,
+    previous_dir: Path | None,
+    source_hashes: dict[str, str],
+    cache_path: Path,
+    project_root: Path,
+) -> dict[str, Any] | None:
+    """Materialize deterministic card bodies from the exported module/source index.
+
+    Cards are rendered from facts locally. Record their reuse separately so a card
+    hit or miss never inflates the number of page-provider calls.
+    """
+    from repo_wiki.generator.composer_cache import ComposerCache
+    from repo_wiki.generator.manual_regions import preserve_manual_regions, write_generated_markdown
+
+    relative_root = Path("repowiki/knowledge/zh")
+    root = run_dir / relative_root
+    if not (root / "_index.yaml").is_file():
+        return None
+    if root.resolve() != run_dir.resolve() / relative_root:
+        raise ValueError("Knowledge cards must be inside the selected run")
+    cache = ComposerCache(cache_path)
+    hit_ids, miss_ids = [], []
+    for module_path in sorted(root.rglob("_module.yaml")):
+        if not module_path.resolve().is_relative_to(root.resolve()):
+            raise ValueError(f"Knowledge module escapes content root: {module_path}")
+        module = read_yamlish(module_path, {})
+        sources = set(module.get("source_files", []))
+        evidence = dependency_fingerprint(sources, source_hashes)
+        for path in sorted(module_path.parent.glob("*.md")):
+            if not path.resolve().is_relative_to(root.resolve()):
+                raise ValueError(f"Knowledge card escapes content root: {path}")
+            relative = path.relative_to(root)
+            card_id = f"knowledge/{relative.as_posix()}"
+            body = path.read_bytes().decode("utf-8")
+            key = stable_hash([str(project_root), "knowledge-card-v1", evidence, body])
+            record = cache.get(card_id, key)
+            if record is None or record.output_markdown is None:
+                cache.put(card_id, key, body, 0, model_name="rule", doc_type="knowledge-card")
+                miss_ids.append(card_id)
+            else:
+                body = record.output_markdown
+                hit_ids.append(card_id)
+            previous = previous_dir / relative_root / relative if previous_dir else None
+            if (
+                previous
+                and previous_dir
+                and previous.resolve().is_relative_to(previous_dir.resolve())
+                and previous.is_file()
+                and previous.resolve() != path.resolve()
+            ):
+                body = preserve_manual_regions(previous.read_bytes().decode("utf-8"), body)
+            write_generated_markdown(path, body)
+    return {"cache_hits": hit_ids, "cache_misses": miss_ids, "llm_call_count": 0}
+
+
+def incremental_run_report(
+    root: Path, previous: dict[str, Any], hashes: dict[str, str], composition: dict[str, Any]
+) -> dict[str, Any]:
+    previous_stats = previous.get("stats", {})
+    old_hashes = previous_stats.get("source_hashes", {})
+    changed = {
+        name
+        for name in hashes.keys() | old_hashes.keys()
+        if hashes.get(name) != old_hashes.get(name)
+    }
+    revision = previous.get("target_git_commit")
+    diff = (
+        get_git_diff(root, revision)
+        if revision and previous.get("target_revision_source") == "git"
+        else None
+    )
+    git_paths = set()
+    if diff and diff.commit_range:
+        git_paths.update(diff.changed_files + diff.deleted_files)
+        git_paths.update(diff.renamed_files)
+        git_paths.update(diff.renamed_files.values())
+    invalidated: dict[str, Any] = {}
+    skipped = []
+    old_deps = previous_stats.get("incremental", {}).get("page_sources", {})
+    dependencies = composition["dependencies"]
+    for page in composition["page_metadata"]:
+        page_id = page["page_id"]
+        if "cache_hit" in page.get("reasons", []):
+            skipped.append(page_id)
+        else:
+            sources = (dependencies[page_id] | set(old_deps.get(page_id, ()))) & changed
+            invalidated[page_id] = {
+                "reason": "source_changed" if sources and previous else "cache_miss",
+                "changed_sources": sorted(sources),
+                "generation_mode": page["generation_mode"],
+            }
+    usage = composition["llm"]
+    return {
+        "baseline_run_id": previous.get("run_id"),
+        "changed_files": sorted(changed),
+        "git_changed_files": sorted(git_paths & (hashes.keys() | old_hashes.keys())),
+        "change_source": "git+hash" if diff and diff.commit_range else "hash",
+        "invalidated_pages": invalidated,
+        "skipped_pages": sorted(skipped),
+        "skip_reason": "cache_hit",
+        "page_sources": {key: sorted(paths) for key, paths in dependencies.items()},
+        "cost_comparison": {
+            "full_estimated_page_calls": len(composition["page_metadata"]),
+            "full_estimated_cost_usd": usage["estimated_cost_usd"],
+            "incremental_page_calls": usage["llm_call_count"],
+            "incremental_estimated_cost_usd": usage["actual_cost_usd"],
+            "previous_page_calls": previous_stats.get("llm", {}).get("llm_call_count"),
+            "previous_estimated_cost_usd": previous_stats.get("llm", {}).get("actual_cost_usd"),
+            "cache_hits": usage["cache_hits"],
+            "cache_misses": usage["cache_misses"],
+        },
+    }
 
 
 def get_file_hash(file_path: Path) -> str | None:

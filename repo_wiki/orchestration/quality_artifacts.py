@@ -74,7 +74,7 @@ def _quality_state_for(meta: dict[str, Any], llm_summary: dict[str, Any]) -> tup
     mode = str(meta.get("generation_mode") or "").lower()
     if mode == "fallback":
         return "DEGRADED", reasons or ["fallback_generation"]
-    if mode == "rule":
+    if mode in ("rule", "mock"):
         if llm_summary.get("mock_reason") == "missing_api_key":
             return "DEGRADED", reasons + ["mock_llm_missing_api_key"]
         return "PASS", reasons or ["rule_or_mock_generated"]
@@ -222,7 +222,6 @@ def build_generation_quality_documents(
         },
         "aggregate_summary": {"quality_states": dict(counts)},
         "page_quality": quality_pages,
-        "pages": quality_pages,
     }
     return page_registry, quality_report
 
@@ -316,6 +315,7 @@ def write_generation_quality_artifacts(
     failed_pages: list[dict[str, Any]],
     quality_warnings: list[dict[str, Any]],
     llm_summary: dict[str, Any],
+    manifest_page_registry: list[dict[str, Any]] | None = None,
 ) -> dict[str, str]:
     page_registry, quality_report = build_generation_quality_documents(
         run_id=run_id,
@@ -329,6 +329,10 @@ def write_generation_quality_artifacts(
         quality_warnings=quality_warnings,
         llm_summary=llm_summary,
     )
+    if manifest_page_registry is not None:
+        states = {page["relative_path"]: page["quality_state"] for page in page_registry["pages"]}
+        for entry in manifest_page_registry:
+            entry["quality_state"] = states.get(entry["path"], "UNIDENTIFIED")
     evidence_index = build_evidence_index(
         run_id=run_id,
         content_dir=content_dir,

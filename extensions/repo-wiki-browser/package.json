@@ -1,7 +1,7 @@
 {
   "name": "repo-wiki-browser",
   "displayName": "Repo Wiki Browser",
-  "description": "Browse repo-agent wiki outputs; Update Wiki runs a configurable terminal command (default: uv run repo-wiki generate). Does not bundle the Python repo-wiki CLI — uv and repo-wiki must be available in the integrated terminal environment.",
+  "description": "Browse repo-agent wiki outputs; Update Wiki runs a configurable terminal command (default: uv run repo-wiki generate). Does not bundle the Python repo-wiki CLI \u2014 uv and repo-wiki must be available in the integrated terminal environment.",
   "version": "0.1.0",
   "publisher": "repo-agent",
   "engines": {
@@ -20,13 +20,15 @@
     "onCommand:repoWikiBrowser.refreshTree",
     "onCommand:repoWikiBrowser.runVerify",
     "onCommand:repoWikiBrowser.updateWiki",
+    "onCommand:repoWikiBrowser.releasePublish",
     "onCommand:repoWikiBrowser.syncWiki",
     "onCommand:repoWikiBrowser.openPage",
     "onCommand:repoWikiBrowser.openSourceCitation",
     "onCommand:repoWikiBrowser.configureLlm",
     "onCommand:repoWikiBrowser.setApiKey",
     "onCommand:repoWikiBrowser.clearApiKey",
-    "onCommand:repoWikiBrowser.testLlmConfig"
+    "onCommand:repoWikiBrowser.testLlmConfig",
+    "onCommand:repoWikiBrowser.openKnowledgeCards"
   ],
   "main": "./out/extension.js",
   "capabilities": {
@@ -58,6 +60,11 @@
         "category": "Repo Wiki"
       },
       {
+        "command": "repoWikiBrowser.releasePublish",
+        "title": "Release Publish READY",
+        "category": "Repo Wiki"
+      },
+      {
         "command": "repoWikiBrowser.syncWiki",
         "title": "Sync Wiki",
         "category": "Repo Wiki"
@@ -86,6 +93,11 @@
         "command": "repoWikiBrowser.testLlmConfig",
         "title": "Test LLM Configuration",
         "category": "Repo Wiki"
+      },
+      {
+        "command": "repoWikiBrowser.openKnowledgeCards",
+        "title": "Browse Knowledge Cards",
+        "category": "Repo Wiki"
       }
     ],
     "views": {
@@ -112,7 +124,7 @@
       "properties": {
         "repoWikiBrowser.generateCommand": {
           "type": "string",
-          "default": "uv run repo-wiki generate --profile qoder-like",
+          "default": "uv run repo-wiki generate --profile qoder-like --output .repo-agent-eval",
           "description": "Shell command sent to the integrated terminal for Update Wiki. Default expects `uv` on PATH and a workspace where `repo-wiki` resolves (e.g. via project pyproject). Override if you use pipx, conda, or `python -m repo_wiki`. The extension does not embed the Python CLI."
         },
         "repoWikiBrowser.llm.source": {
@@ -147,7 +159,8 @@
           "description": "Environment variable name that repo-wiki CLI should read for the API key. Empty uses REPO_WIKI_LLM_API_KEY. The actual key is stored only in VS Code SecretStorage."
         }
       }
-    }
+    },
+    "markdown.markdownItPlugins": true
   },
   "dependencies": {
     "js-yaml": "^4.3.2",
@@ -157,7 +170,7 @@
     "compile": "tsc -p ./",
     "watch": "tsc -watch -p ./",
     "pretest": "npm run compile",
-    "test": "node --check ./out/extension.js"
+    "test": "node --check ./out/extension.js && node --test test/release.test.js"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",

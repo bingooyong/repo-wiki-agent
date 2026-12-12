@@ -9,6 +9,7 @@ from repo_wiki.knowledge_plan import attach_fingerprint, dump_plan_yaml, generat
 from repo_wiki.orchestration import release_meta_schema as rms
 from repo_wiki.scanner.docs_scanner import (
     DocumentationScanner,
+    is_init_generated_doc,
     scan_repository_docs_inventory,
     write_docs_inventory_json,
 )
@@ -59,7 +60,7 @@ def test_docs_inventory_schema_and_doc_types(tmp_path: Path) -> None:
     assert "api" in types
 
 
-def test_authority_and_freshness_for_stale_and_conflicting_docs(tmp_path: Path) -> None:
+def test_authority_and_freshness_for_stale_docs(tmp_path: Path) -> None:
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "roadmap.md").write_text(
         """
@@ -75,8 +76,23 @@ Deprecated endpoint: `/legacy/v1/users`
     assert doc["doc_type"] == "planning"
     assert doc["authority_level"] in {"historical", "design_doc"}
     assert doc["freshness_score"] < 1.0
-    assert doc["conflict_level"] in {"stale", "conflicting"}
-    assert doc["stale_references"] or doc["conflicting_claims"]
+    assert doc["conflict_level"] == "conflicting"
+    assert doc["stale_references"]
+    assert doc["conflicting_claims"] == []
+
+
+def test_docs_scanner_skips_process_directories(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "kept.md").write_text("# Kept\n", encoding="utf-8")
+    for directory in (".qoder", ".trellis", ".agents"):
+        path = tmp_path / directory
+        path.mkdir()
+        (path / "generated.md").write_text("# Generated\n", encoding="utf-8")
+
+    inventory = scan_repository_docs_inventory(
+        tmp_path, _source_inventory_fixture(), incremental=False, persist_cache=False
+    )
+    assert {doc["path"] for doc in inventory["documents"]} == {"docs/kept.md"}
 
 
 def test_incremental_cache_skips_unchanged_docs(tmp_path: Path) -> None:
@@ -150,6 +166,15 @@ def test_docs_scanner_accepts_generated_knowledge_plan_filter(tmp_path: Path) ->
     assert "docs/excluded-allowlisted.md" not in docs_by_path
     assert "notes/disallowed.md" not in docs_by_path
     assert inv["scanner"]["docs_filter_active"] is True
+
+
+def test_generated_module_docs_require_context_strategy_and_retrieval_chunks() -> None:
+    path = "docs/modules/scanner.md"
+    ordinary_module_doc = "# Module: scanner\n\nUser-maintained module documentation.\n"
+    generated_module_doc = "# Module: scanner\n\n## Context Strategy\n\n### Retrieval Chunks\n"
+
+    assert is_init_generated_doc(path, ordinary_module_doc) is False
+    assert is_init_generated_doc(path, generated_module_doc) is True
 
 
 def test_docs_scan_filter_allowlist_limits_and_includes_extra_docs(tmp_path: Path) -> None:

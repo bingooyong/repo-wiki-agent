@@ -217,6 +217,19 @@ class TestRuleFirstPlanner:
         ids2 = sorted([p.page_id for p in manifest2.pages])
         assert ids1 == ids2
 
+    def test_reading_paths_only_reference_planned_pages(self, sample_identity, sample_snapshot):
+        manifest = RuleFirstPlanner(sample_identity, sample_snapshot).generate()
+
+        page_ids = {page.page_id for page in manifest.pages}
+        assert manifest.reading_paths
+        assert all(set(path.page_ids).issubset(page_ids) for path in manifest.reading_paths)
+
+    def test_planner_output_paths_are_unique(self, sample_identity, sample_snapshot):
+        manifest = RuleFirstPlanner(sample_identity, sample_snapshot).generate()
+        output_paths = [page.output_path for page in manifest.pages]
+
+        assert len(output_paths) == len(set(output_paths))
+
     def test_navigation_tree_exists(self, sample_identity, sample_snapshot):
         """Test navigation tree is generated."""
         planner = RuleFirstPlanner(sample_identity, sample_snapshot)

@@ -53,7 +53,25 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="repo-wiki-codex-plugin-") as directory:
         codex_home = Path(directory) / "codex-home"
+        target_checkout = Path(directory) / "target-checkout"
         codex_home.mkdir()
+
+        # Doctor must assess a target checkout, not the source tree that provides
+        # the editable CLI distribution.  Keeping those roots separate preserves
+        # the runner's installed-CLI identity checks.
+        git = shutil.which("git")
+        if git is None:
+            print("SKIP: Git binary is unavailable")
+            return 0
+        clone = subprocess.run(
+            [git, "clone", "--no-local", "--no-tags", str(REPO_ROOT), str(target_checkout)],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        require_success(clone, "isolated target checkout")
+        config = target_checkout / "repo-wiki.yaml"
+        config.write_text("project:\n  root: .\nllm:\n  force_mock_llm: true\n", encoding="utf-8")
 
         marketplace = parse_json_result(
             run_codex(codex, codex_home, "plugin", "marketplace", "add", str(REPO_ROOT), "--json"),
@@ -105,9 +123,11 @@ def main() -> int:
                 str(installed_path / "scripts" / "workflow.py"),
                 "doctor",
                 "--cwd",
-                str(REPO_ROOT),
+                str(target_checkout),
+                "--config",
+                str(config),
             ],
-            cwd=REPO_ROOT,
+            cwd=target_checkout,
             text=True,
             capture_output=True,
             check=False,

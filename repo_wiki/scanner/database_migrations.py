@@ -12,6 +12,7 @@ from pathlib import Path
 
 from repo_wiki.core.contracts import RepositorySnapshot
 from repo_wiki.generator.io import ensure_dir, write_yamlish
+from repo_wiki.scanner.artifacts import is_product_fact_path
 
 # SQL file hints for migration detection
 _MIGRATION_FILE_PATTERNS = (
@@ -127,6 +128,8 @@ class DatabaseMigrationExtractor:
 
             rel_path = path.relative_to(self.root)
             path_str_lower = rel_path.as_posix().lower()
+            if not is_product_fact_path(rel_path.as_posix()):
+                continue
 
             # Check if it's a SQL file
             is_sql_file = path.suffix.lower() in {".sql"}
