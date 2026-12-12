@@ -47,7 +47,9 @@ def knowledge_root(tmp_path: Path) -> Path:
                         "scope": ["README.md"],
                         "children": ["root/child"],
                         "depends_on": [],
-                        "related_to": [{"path": "root/child", "reason": "cli.py calls child.run()"}],
+                        "related_to": [
+                            {"path": "root/child", "reason": "cli.py calls child.run()"}
+                        ],
                     },
                     "root/child": {
                         "dir_name": "Child Dir",
@@ -105,7 +107,10 @@ def knowledge_root(tmp_path: Path) -> Path:
 @pytest.fixture
 def longform_root(tmp_path: Path) -> Path:
     root = tmp_path / "zh"
-    _write(root / "content" / "项目概述.md", "# 项目概述\n\n<cite>\n- [a.py](file://a.py#L1)\n</cite>\n\n```mermaid\ngraph TD\n```\n")
+    _write(
+        root / "content" / "项目概述.md",
+        "# 项目概述\n\n<cite>\n- [a.py](file://a.py#L1)\n</cite>\n\n```mermaid\ngraph TD\n```\n",
+    )
     _write(root / "content" / "架构设计" / "编排.md", "# 编排\n\n正文段落，无图。")
     _write(
         root / "meta" / "repowiki-metadata.json",
@@ -171,7 +176,13 @@ def test_hash_reproducible_and_tamper_detected(knowledge_root: Path) -> None:
 
 
 def test_verify_entry_missing_root(tmp_path: Path) -> None:
-    entry = {"id": "k", "kind": "knowledge_cards", "content_hash": "x", "file_count": 1, "stats": {}}
+    entry = {
+        "id": "k",
+        "kind": "knowledge_cards",
+        "content_hash": "x",
+        "file_count": 1,
+        "stats": {},
+    }
     result = verify_entry(entry, tmp_path / "absent")
     assert result["status"] == "FAIL"
     assert "baseline root missing" in result["mismatches"][0]

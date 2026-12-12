@@ -20,7 +20,9 @@ from repo_wiki.scanner.repository_scanner import RepositoryScanner
 class TestDatabaseMigrationExtractor:
     """Tests for DatabaseMigrationExtractor."""
 
-    def test_excludes_test_and_scanner_pseudo_sql_but_keeps_product_migration(self, tmp_path: Path) -> None:
+    def test_excludes_test_and_scanner_pseudo_sql_but_keeps_product_migration(
+        self, tmp_path: Path
+    ) -> None:
         (tmp_path / "migrations").mkdir()
         (tmp_path / "migrations" / "001_users.sql").write_text(
             "CREATE TABLE users (id INTEGER PRIMARY KEY);", encoding="utf-8"

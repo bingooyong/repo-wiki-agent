@@ -184,9 +184,7 @@ class TestQualitySummaryAggregation:
         assert summary["hallucination_risk"] == "high"
 
     def test_composer_confidence_signals_are_aggregated(self, tmp_path):
-        entries = [
-            _write_page(tmp_path, f"p{idx}.md", f"# P{idx}\n\n正文。\n") for idx in range(5)
-        ]
+        entries = [_write_page(tmp_path, f"p{idx}.md", f"# P{idx}\n\n正文。\n") for idx in range(5)]
         metadata = [
             {
                 "page_id": "p0",
@@ -442,9 +440,7 @@ class TestPublishGateDecision:
         assert excinfo.value.reason_code == RELEASE_HALLUCINATION_RISK_HIGH
 
     def test_medium_and_low_remain_publishable(self):
-        medium = _summary(
-            hallucination_risk="medium", page_count=5, low_confidence_page_count=1
-        )
+        medium = _summary(hallucination_risk="medium", page_count=5, low_confidence_page_count=1)
         assert release_risk_decision({"quality_summary": medium}) == ("medium", False)
         assert release_risk_decision({"quality_summary": _summary()}) == ("low", False)
 

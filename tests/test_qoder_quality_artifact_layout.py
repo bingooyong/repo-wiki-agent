@@ -136,13 +136,9 @@ def test_generation_quality_report_has_one_canonical_page_container() -> None:
         plan_pages=[page],
         written_files=["overview.md"],
         content_stats={
-            "path_mappings": [
-                {"source_path": "docs/overview.md", "relative_path": "overview.md"}
-            ]
+            "path_mappings": [{"source_path": "docs/overview.md", "relative_path": "overview.md"}]
         },
-        composition_page_metadata=[
-            {"source_path": "docs/overview.md", "generation_mode": "llm"}
-        ],
+        composition_page_metadata=[{"source_path": "docs/overview.md", "generation_mode": "llm"}],
         failed_pages=[],
         quality_warnings=[],
         llm_summary={"mode": "llm"},

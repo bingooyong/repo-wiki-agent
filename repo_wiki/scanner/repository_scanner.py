@@ -399,8 +399,7 @@ class RepositoryScanner:
         candidates = [
             f
             for f in files
-            if f.path.name in names
-            and not (set(f.path.parts) & self._NON_PRODUCT_MANIFEST_DIRS)
+            if f.path.name in names and not (set(f.path.parts) & self._NON_PRODUCT_MANIFEST_DIRS)
         ]
         root_level = [f for f in candidates if len(f.path.parts) == 1]
         return root_level or candidates
@@ -443,9 +442,7 @@ class RepositoryScanner:
                 "fastify": ("fastify",),
             }
         elif language == "go":
-            content = "\n".join(
-                f.text for f in self._product_manifests(files, {"go.mod"})
-            ).lower()
+            content = "\n".join(f.text for f in self._product_manifests(files, {"go.mod"})).lower()
             framework_signals = {
                 "gin": ("gin-gonic/gin",),
                 "fiber": ("gofiber/fiber",),

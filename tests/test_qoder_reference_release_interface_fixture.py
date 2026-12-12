@@ -70,9 +70,8 @@ class TestQoderZhReleaseLayoutPresence:
         tops = {p.name for p in content_root.iterdir() if p.is_file() and p.suffix == ".md"}
         family_a = all(name in dirs for name in top["minimal_directory_intersection"])
         alt = top.get("alternative_subsystem_family") or {}
-        family_b = (
-            len(dirs) >= alt.get("minimal_section_dir_count", 8)
-            and len(tops) >= alt.get("minimal_top_level_markdown_count", 5)
+        family_b = len(dirs) >= alt.get("minimal_section_dir_count", 8) and len(tops) >= alt.get(
+            "minimal_top_level_markdown_count", 5
         )
         assert family_a or family_b, (
             f"content IA matches neither the topic family {top['minimal_directory_intersection']} "
@@ -119,7 +118,9 @@ class TestQoderZhMarkdownStructuralSignals:
         anchors = []
         anchors.append(next(content_root.rglob("*.md")))
         candidates = invariants["content_top_level"].get("sample_section_dir_candidates", [])
-        section = next((content_root / name for name in candidates if (content_root / name).is_dir()), None)
+        section = next(
+            (content_root / name for name in candidates if (content_root / name).is_dir()), None
+        )
         if section is None:
             section = next((p for p in sorted(content_root.iterdir()) if p.is_dir()), None)
         assert section is not None, "fixture must include at least one section dir"

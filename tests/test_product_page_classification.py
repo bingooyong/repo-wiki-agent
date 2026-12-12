@@ -244,9 +244,7 @@ def test_process_trees_are_pruned_while_test_models_remain_evidence(tmp_path: Pa
     app.mkdir()
     tests.mkdir()
     trellis.mkdir()
-    (app / "models.py").write_text(
-        "class ProductModel(BaseModel):\n    pass\n", encoding="utf-8"
-    )
+    (app / "models.py").write_text("class ProductModel(BaseModel):\n    pass\n", encoding="utf-8")
     (tests / "test_models.py").write_text(
         "class TestOnlyModel(BaseModel):\n    pass\n", encoding="utf-8"
     )
@@ -262,9 +260,14 @@ def test_process_trees_are_pruned_while_test_models_remain_evidence(tmp_path: Pa
     assert "tests/test_models.py" in scanned_paths
     assert not any(path.startswith(".trellis/") for path in scanned_paths)
 
-    pages = RuleFirstPlanner(
-        RepositoryIdentity(name="fixture", display_name="Fixture", root_path=str(tmp_path)), snapshot
-    ).generate().pages
+    pages = (
+        RuleFirstPlanner(
+            RepositoryIdentity(name="fixture", display_name="Fixture", root_path=str(tmp_path)),
+            snapshot,
+        )
+        .generate()
+        .pages
+    )
     model_sources = {
         model
         for page in pages

@@ -62,7 +62,9 @@ def main() -> int:
                 return 1
             updated = refresh_entry(entry, root)
             refreshed.append(updated)
-            print(f"UPDATED {entry['id']} files={updated['file_count']} hash={updated['content_hash']}")
+            print(
+                f"UPDATED {entry['id']} files={updated['file_count']} hash={updated['content_hash']}"
+            )
         registry["baselines"] = refreshed
         args.registry.write_text(
             json.dumps(registry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -71,7 +73,9 @@ def main() -> int:
 
     result = verify_registry(args.registry, overrides)
     for entry in result["entries"]:
-        print(f"{entry['status']} {entry['id']} files={entry.get('file_count')} hash={entry.get('content_hash')}")
+        print(
+            f"{entry['status']} {entry['id']} files={entry.get('file_count')} hash={entry.get('content_hash')}"
+        )
         for mismatch in entry["mismatches"]:
             print(f"  - {mismatch}")
     print(f"REGISTRY {result['status']}")

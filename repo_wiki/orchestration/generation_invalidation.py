@@ -153,7 +153,8 @@ def page_dependency_files(
     for module in snapshot.modules:
         prefix = module.path.rstrip("/")
         by_module[module.name] = {
-            path for path in file_hashes
+            path
+            for path in file_hashes
             if prefix in {"", "."} or path == prefix or path.startswith(prefix + "/")
         }
     direct: dict[str, set[str]] = {}
@@ -163,9 +164,14 @@ def page_dependency_files(
         for name in req.modules:
             paths.update(by_module.get(name, ()))
         for endpoint in snapshot.endpoints:
-            if endpoint.path in req.endpoints or f"{endpoint.method} {endpoint.path}" in req.endpoints:
+            if (
+                endpoint.path in req.endpoints
+                or f"{endpoint.method} {endpoint.path}" in req.endpoints
+            ):
                 paths.add(endpoint.file_path)
-        paths.update(model.file_path for model in snapshot.data_models if model.name in req.data_models)
+        paths.update(
+            model.file_path for model in snapshot.data_models if model.name in req.data_models
+        )
         binding = bindings.get(page.page_id)
         if binding:
             paths.update(candidate.span.file_path for candidate in binding.candidates)
@@ -231,8 +237,13 @@ def finalize_knowledge_card_cache(
                 body = record.output_markdown
                 hit_ids.append(card_id)
             previous = previous_dir / relative_root / relative if previous_dir else None
-            if (previous and previous_dir and previous.resolve().is_relative_to(previous_dir.resolve())
-                and previous.is_file() and previous.resolve() != path.resolve()):
+            if (
+                previous
+                and previous_dir
+                and previous.resolve().is_relative_to(previous_dir.resolve())
+                and previous.is_file()
+                and previous.resolve() != path.resolve()
+            ):
                 body = preserve_manual_regions(previous.read_bytes().decode("utf-8"), body)
             write_generated_markdown(path, body)
     return {"cache_hits": hit_ids, "cache_misses": miss_ids, "llm_call_count": 0}
@@ -243,10 +254,17 @@ def incremental_run_report(
 ) -> dict[str, Any]:
     previous_stats = previous.get("stats", {})
     old_hashes = previous_stats.get("source_hashes", {})
-    changed = {name for name in hashes.keys() | old_hashes.keys()
-               if hashes.get(name) != old_hashes.get(name)}
+    changed = {
+        name
+        for name in hashes.keys() | old_hashes.keys()
+        if hashes.get(name) != old_hashes.get(name)
+    }
     revision = previous.get("target_git_commit")
-    diff = get_git_diff(root, revision) if revision and previous.get("target_revision_source") == "git" else None
+    diff = (
+        get_git_diff(root, revision)
+        if revision and previous.get("target_revision_source") == "git"
+        else None
+    )
     git_paths = set()
     if diff and diff.commit_range:
         git_paths.update(diff.changed_files + diff.deleted_files)

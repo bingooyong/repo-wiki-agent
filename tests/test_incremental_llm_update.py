@@ -1,4 +1,5 @@
 """Selective composition, manual edits and cost accounting across complete runs."""
+
 import hashlib
 import json
 import subprocess
@@ -24,10 +25,12 @@ from repo_wiki.verifier.qoder_strict_verifier import QoderLikeVerifierService
 
 
 def test_module_commit_invalidates_its_aggregate_and_preserves_other_page(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = tmp_path / "source"
     root.mkdir()
+
     def git(*args: str) -> None:
         subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
 
@@ -44,27 +47,42 @@ def test_module_commit_invalidates_its_aggregate_and_preserves_other_page(
     # Freeze the editorial plan and evidence ranking; exercise the scanner, module/file
     # index, composer, SQLite cache, content writer and reporting through generate().
     pages = [
-        WikiPagePlan(page_id=name, title=name, category=WikiTaxonomyCategory.CORE_SERVICES,
-                    output_path=f"docs/modules/{name}.md", parent=None if name == "all" else "all",
-                    source_requirements=SourceRequirement(
-                        files=[] if name == "all" else [f"src/{name}/service.py"]))
+        WikiPagePlan(
+            page_id=name,
+            title=name,
+            category=WikiTaxonomyCategory.CORE_SERVICES,
+            output_path=f"docs/modules/{name}.md",
+            parent=None if name == "all" else "all",
+            source_requirements=SourceRequirement(
+                files=[] if name == "all" else [f"src/{name}/service.py"]
+            ),
+        )
         for name in ("all", "orders", "billing")
     ]
-    monkeypatch.setattr(service, "_build_qoder_like_page_plan", lambda snapshot: WikiPlanManifest(pages=pages))
+    monkeypatch.setattr(
+        service, "_build_qoder_like_page_plan", lambda snapshot: WikiPlanManifest(pages=pages)
+    )
     monkeypatch.setattr(service, "_bind_evidence_to_plan", lambda *args: {})
     requests = []
+
     class Provider(_FakeProvider):
         async def chat(self, request: ChatRequest):
             requests.append(request)
             return await super().chat(request)
+
     provider = Provider()
     summary = {"effective_provider": "fake-real", "mode": "real"}
-    monkeypatch.setattr(service, "_resolve_qoder_like_llm", lambda: (provider, provider._config, summary.copy()))
+    monkeypatch.setattr(
+        service, "_resolve_qoder_like_llm", lambda: (provider, provider._config, summary.copy())
+    )
     from repo_wiki.llm.preflight import PreflightResult
+
     probes = []
+
     def preflight(config, *, probe, **kwargs):
         probes.append(probe)
         return PreflightResult(probe_attempted=probe)
+
     monkeypatch.setattr("repo_wiki.llm.preflight.run_preflight", preflight)
 
     def generate(run: str):
@@ -72,10 +90,14 @@ def test_module_commit_invalidates_its_aggregate_and_preserves_other_page(
         manifest_path = Path(result["manifest_path"])
         manifest = json.loads(manifest_path.read_text())
         report = manifest["stats"]["incremental"]
-        assert report == json.loads((manifest_path.parent / "reports/incremental-update.json").read_text())
+        assert report == json.loads(
+            (manifest_path.parent / "reports/incremental-update.json").read_text()
+        )
         content = Path(manifest["content_root"])
-        files = {m["source_path"]: content / m["relative_path"]
-                 for m in manifest["stats"]["content_layout"]["path_mappings"]}
+        files = {
+            m["source_path"]: content / m["relative_path"]
+            for m in manifest["stats"]["content_layout"]["path_mappings"]
+        }
         return report, files
 
     _, cold = generate("run-1")
@@ -108,7 +130,10 @@ def test_module_commit_invalidates_its_aggregate_and_preserves_other_page(
         assert json.loads(result.stdout)["cost_comparison"] == report["cost_comparison"]
     files[orders].write_bytes(files[orders].read_bytes() + b"<!-- repo-wiki:manual:end -->")
     verification = QoderLikeVerifierService(output / "run-3").verify()
-    assert verification["exit_code"] == 1 and "MANUAL_MARKER_INVALID" in verification["hard_gate_codes"]
+    assert (
+        verification["exit_code"] == 1
+        and "MANUAL_MARKER_INVALID" in verification["hard_gate_codes"]
+    )
 
 
 def test_manual_blocks_replace_slots_and_unpaired_input_survives(tmp_path: Path) -> None:
@@ -124,7 +149,9 @@ def test_manual_blocks_replace_slots_and_unpaired_input_survives(tmp_path: Path)
     assert page.read_bytes() == original
 
 
-def test_knowledge_card_contract_uses_module_dependencies_and_zero_page_calls(tmp_path: Path) -> None:
+def test_knowledge_card_contract_uses_module_dependencies_and_zero_page_calls(
+    tmp_path: Path,
+) -> None:
     from repo_wiki.orchestration.generation_invalidation import finalize_knowledge_card_cache
 
     cache = tmp_path / "cache.sqlite"
@@ -146,7 +173,9 @@ def test_knowledge_card_contract_uses_module_dependencies_and_zero_page_calls(tm
         assert result is not None and result["llm_call_count"] == 0
         if run_number == 1:
             assert len(result["cache_misses"]) == 2
-            (cards / "a/overview.md").write_text("# a\n<!-- repo-wiki:manual:start -->edit<!-- repo-wiki:manual:end -->\n")
+            (cards / "a/overview.md").write_text(
+                "# a\n<!-- repo-wiki:manual:start -->edit<!-- repo-wiki:manual:end -->\n"
+            )
         elif run_number == 2:
             assert len(result["cache_hits"]) == 2
         else:

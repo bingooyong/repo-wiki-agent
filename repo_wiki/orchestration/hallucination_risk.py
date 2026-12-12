@@ -113,11 +113,7 @@ def classify_hallucination_risk(
         or share_above_threshold
     ):
         return "high"
-    if (
-        low_confidence > 0
-        or _count(uncertainty_page_count) > 0
-        or _count(rejected_page_count) > 0
-    ):
+    if low_confidence > 0 or _count(uncertainty_page_count) > 0 or _count(rejected_page_count) > 0:
         return "medium"
     return "low"
 
@@ -167,9 +163,7 @@ def build_quality_summary(
     """
     entries = [item for item in (page_registry or []) if isinstance(item, dict)]
     metadata = [item for item in (page_metadata or []) if isinstance(item, dict)]
-    meta_by_page_id = {
-        str(item.get("page_id")): item for item in metadata if item.get("page_id")
-    }
+    meta_by_page_id = {str(item.get("page_id")): item for item in metadata if item.get("page_id")}
     records: list[dict[str, Any]] = entries or metadata
 
     rejected_page_ids = {

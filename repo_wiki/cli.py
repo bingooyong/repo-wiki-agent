@@ -890,7 +890,9 @@ def cost_estimate_command(
             raise typer.BadParameter(str(exc)) from exc
     else:
         data = _read_json_file(manifest_path, {})
-        result["cost_comparison"] = data.get("stats", {}).get("incremental", {}).get("cost_comparison")
+        result["cost_comparison"] = (
+            data.get("stats", {}).get("incremental", {}).get("cost_comparison")
+        )
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
@@ -1569,7 +1571,11 @@ def _compute_llm_generation_coverage(target: Path) -> dict[str, Any]:
     manifest_path = target / "manifest.json"
     if target.name == "content":
         manifest_path = next(
-            (parent / "manifest.json" for parent in target.parents if (parent / "manifest.json").is_file()),
+            (
+                parent / "manifest.json"
+                for parent in target.parents
+                if (parent / "manifest.json").is_file()
+            ),
             manifest_path,
         )
     if not manifest_path.exists():

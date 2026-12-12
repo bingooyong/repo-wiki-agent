@@ -222,9 +222,7 @@ class TestRuleFirstPlanner:
 
         page_ids = {page.page_id for page in manifest.pages}
         assert manifest.reading_paths
-        assert all(
-            set(path.page_ids).issubset(page_ids) for path in manifest.reading_paths
-        )
+        assert all(set(path.page_ids).issubset(page_ids) for path in manifest.reading_paths)
 
     def test_planner_output_paths_are_unique(self, sample_identity, sample_snapshot):
         manifest = RuleFirstPlanner(sample_identity, sample_snapshot).generate()

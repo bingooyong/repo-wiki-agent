@@ -71,9 +71,7 @@ def main() -> int:
         )
         require_success(clone, "isolated target checkout")
         config = target_checkout / "repo-wiki.yaml"
-        config.write_text(
-            "project:\n  root: .\nllm:\n  force_mock_llm: true\n", encoding="utf-8"
-        )
+        config.write_text("project:\n  root: .\nllm:\n  force_mock_llm: true\n", encoding="utf-8")
 
         marketplace = parse_json_result(
             run_codex(codex, codex_home, "plugin", "marketplace", "add", str(REPO_ROOT), "--json"),

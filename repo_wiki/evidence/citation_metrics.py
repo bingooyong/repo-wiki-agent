@@ -32,8 +32,16 @@ _PLAIN_REF_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?(?:\s*\([^)]*\))?$")
 _FILE_URI_RE = re.compile(r"^file://([^#\s]+)(?:#L(\d+)(?:-L(\d+))?)?$", re.IGNORECASE)
 _PENDING_MARKER = "待确认"
 SOURCE_EXEMPT_HEADINGS = {
-    "目录", "table of contents", "contents", "toc", "源码引用", "阅读说明",
-    "证据状态", "api 证据状态", "架构图", "阅读路径",
+    "目录",
+    "table of contents",
+    "contents",
+    "toc",
+    "源码引用",
+    "阅读说明",
+    "证据状态",
+    "api 证据状态",
+    "架构图",
+    "阅读路径",
 }
 
 
@@ -138,7 +146,9 @@ def _count_source_blocks(
                 continue
             if not stripped.startswith(("-", "*")):
                 break
-            if any(target.strip() in valid_anchors for _, target in _MARKDOWN_LINK_RE.findall(stripped)):
+            if any(
+                target.strip() in valid_anchors for _, target in _MARKDOWN_LINK_RE.findall(stripped)
+            ):
                 has_link = True
             if _PENDING_MARKER in stripped:
                 has_pending = True
@@ -245,7 +255,10 @@ def citation_stats(
             continue
         source_path = root / path
         try:
-            if not source_path.resolve().is_relative_to(root.resolve()) or not source_path.is_file():
+            if (
+                not source_path.resolve().is_relative_to(root.resolve())
+                or not source_path.is_file()
+            ):
                 missing_targets.append(raw)
                 continue
         except (OSError, RuntimeError):

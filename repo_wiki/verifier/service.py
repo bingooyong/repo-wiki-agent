@@ -314,9 +314,11 @@ class VerifierService:
                 except ValueError as exc:
                     errors.append(f"{path.relative_to(content)}: {exc}")
         return CheckResult(
-            name="manual-region-markers", status="FAIL" if errors else "PASS",
+            name="manual-region-markers",
+            status="FAIL" if errors else "PASS",
             message="Invalid manual markers" if errors else "Manual markers paired",
-            details={"errors": errors}, reason_code="MANUAL_MARKER_INVALID" if errors else "",
+            details={"errors": errors},
+            reason_code="MANUAL_MARKER_INVALID" if errors else "",
             gate_type=GateType.HARD,
         )
 
@@ -541,9 +543,7 @@ class VerifierService:
             text = read_text(path)
             # Blank out fenced code blocks (preserving line numbers) and inline
             # code so legitimate shell/code samples are not flagged.
-            scannable = self._FENCED_CODE_BLOCK.sub(
-                lambda m: "\n" * m.group(0).count("\n"), text
-            )
+            scannable = self._FENCED_CODE_BLOCK.sub(lambda m: "\n" * m.group(0).count("\n"), text)
             scannable = self._INLINE_CODE.sub("", scannable)
             for match in self.PLACEHOLDER_PATTERN.finditer(scannable):
                 unresolved.append(

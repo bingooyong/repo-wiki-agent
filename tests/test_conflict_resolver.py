@@ -86,11 +86,25 @@ def test_scanner_emits_same_key_runtime_conflict_with_source_evidence(tmp_path: 
     (tmp_path / "pyproject.toml").write_text(
         "[project]\nname = 'fixture'\nrequires-python = '>=3.11'\n", encoding="utf-8"
     )
-    (tmp_path / "README.md").write_text("# Fixture\n\nPython >=3.10 is required.\n", encoding="utf-8")
-    source = {**_source_inventory_fixture(), "configuration_facts": [{"fact_key": "runtime:python", "value": ">=3.11", "evidence_path": "pyproject.toml"}]}
+    (tmp_path / "README.md").write_text(
+        "# Fixture\n\nPython >=3.10 is required.\n", encoding="utf-8"
+    )
+    source = {
+        **_source_inventory_fixture(),
+        "configuration_facts": [
+            {"fact_key": "runtime:python", "value": ">=3.11", "evidence_path": "pyproject.toml"}
+        ],
+    }
 
     docs = scan_repository_docs_inventory(tmp_path, source, incremental=False, persist_cache=False)
     conflict = docs["documents"][0]["fact_conflicts"]
-    assert conflict == [{"fact_key": "runtime:python", "source_value": ">=3.11", "doc_value": ">=3.10", "evidence_path": "pyproject.toml"}]
+    assert conflict == [
+        {
+            "fact_key": "runtime:python",
+            "source_value": ">=3.11",
+            "doc_value": ">=3.10",
+            "evidence_path": "pyproject.toml",
+        }
+    ]
     report = resolve_source_docs_conflicts(source, docs)
     assert report["summary"]["deferred_count"] == 1

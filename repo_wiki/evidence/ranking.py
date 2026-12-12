@@ -434,9 +434,7 @@ def filter_ranked_candidates_by_ownership(
 
     roots = _evidence_roots_for_non_service_page(page)
     if roots:
-        candidates = [
-            c for c in candidates if _within_evidence_roots(c.span.file_path, roots)
-        ]
+        candidates = [c for c in candidates if _within_evidence_roots(c.span.file_path, roots)]
     service_name = _infer_service_name_from_page(page)
     if not service_name or "/" in service_name:
         # D7: non-service pages (API_REFERENCE/DATA_MODELS/ARCHITECTURE without a

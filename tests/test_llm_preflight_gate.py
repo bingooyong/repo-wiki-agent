@@ -605,15 +605,11 @@ def test_ratio_derived_from_page_counts_for_legacy_manifests(tmp_path: Path) -> 
             page_registry=legacy,
         )
 
-    burned = _manifest_for(
-        {"mode": "real", "composed_page_count": 80, "fallback_page_count": 80}
-    )
+    burned = _manifest_for({"mode": "real", "composed_page_count": 80, "fallback_page_count": 80})
     assert burned.readiness_state == "NOT_READY"
     assert "FALLBACK_ONLY_RUN" in burned.readiness_reasons
 
-    healthy = _manifest_for(
-        {"mode": "real", "composed_page_count": 80, "fallback_page_count": 0}
-    )
+    healthy = _manifest_for({"mode": "real", "composed_page_count": 80, "fallback_page_count": 0})
     assert healthy.readiness_state == "READY"
     assert healthy.readiness_reasons == []
 
@@ -812,7 +808,9 @@ def test_mock_generate_is_not_ready_and_pages_marked_mock(tmp_path: Path) -> Non
         assert page["section_source_count"] >= 0
 
 
-def test_fallback_only_generate_is_not_ready(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fallback_only_generate_is_not_ready(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("REPO_WIKI_LLM_REAL_MAX_CALLS", "0")
     repo = tmp_path / "repo"
     repo.mkdir()

@@ -171,9 +171,7 @@ def test_docs_scanner_accepts_generated_knowledge_plan_filter(tmp_path: Path) ->
 def test_generated_module_docs_require_context_strategy_and_retrieval_chunks() -> None:
     path = "docs/modules/scanner.md"
     ordinary_module_doc = "# Module: scanner\n\nUser-maintained module documentation.\n"
-    generated_module_doc = (
-        "# Module: scanner\n\n## Context Strategy\n\n### Retrieval Chunks\n"
-    )
+    generated_module_doc = "# Module: scanner\n\n## Context Strategy\n\n### Retrieval Chunks\n"
 
     assert is_init_generated_doc(path, ordinary_module_doc) is False
     assert is_init_generated_doc(path, generated_module_doc) is True

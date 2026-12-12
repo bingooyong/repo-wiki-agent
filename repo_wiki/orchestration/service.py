@@ -425,8 +425,10 @@ class RepoWikiService:
         stage.start("scan")
         scanner = RepositoryScanner(self.config)
         snapshot, scanned_files = scanner.scan_with_files()
-        source_hashes = {item.path.as_posix(): hashlib.sha256(item.text.encode()).hexdigest()
-                         for item in scanned_files}
+        source_hashes = {
+            item.path.as_posix(): hashlib.sha256(item.text.encode()).hexdigest()
+            for item in scanned_files
+        }
         stage.stop("scan")
         info(
             "stage scan completed "
@@ -504,14 +506,17 @@ class RepoWikiService:
         prior = [
             (rid, directory, data)
             for rid, directory, data in discover_runs(Path(eval_profile.root))
-            if data.get("target_repo") == str(self.root) and data.get("profile") == eval_profile.name
+            if data.get("target_repo") == str(self.root)
+            and data.get("profile") == eval_profile.name
         ]
         baseline = max(prior, key=lambda item: (item[1] == output_dir, item[0]), default=None)
         previous_pages: dict[str, Path] = {}
         previous = baseline[2] if baseline else {}
         if baseline:
             old_content = eval_profile.get_content_dir(baseline[1].name).resolve()
-            for item in previous.get("stats", {}).get("content_layout", {}).get("path_mappings", []):
+            for item in (
+                previous.get("stats", {}).get("content_layout", {}).get("path_mappings", [])
+            ):
                 path = (old_content / item["relative_path"]).resolve()
                 if path.is_relative_to(old_content):
                     previous_pages[item["source_path"]] = path
@@ -529,8 +534,7 @@ class RepoWikiService:
             content_stats=content_stats,
             workspace_root=self.root,
             evidence_roots_by_source={
-                page.output_path: _evidence_roots_for_non_service_page(page)
-                for page in plan.pages
+                page.output_path: _evidence_roots_for_non_service_page(page) for page in plan.pages
             },
             evidence_spans_by_source={
                 page.output_path: [
@@ -577,8 +581,11 @@ class RepoWikiService:
         from repo_wiki.orchestration.generation_invalidation import finalize_knowledge_card_cache
 
         card_cache = finalize_knowledge_card_cache(
-            output_dir, baseline[1] if baseline else None, source_hashes,
-            self._resolve_composer_cache_path(output_dir), self.root,
+            output_dir,
+            baseline[1] if baseline else None,
+            source_hashes,
+            self._resolve_composer_cache_path(output_dir),
+            self.root,
         )
         if card_cache is not None:
             incremental["knowledge_cards"] = card_cache
@@ -778,10 +785,12 @@ class RepoWikiService:
             if page.page_id == legacy_id:
                 if has_current:
                     continue
-                page = page.model_copy(update={
-                    "page_id": current_id,
-                    "output_path": self._qoder_output_path_for(page.category, current_id),
-                })
+                page = page.model_copy(
+                    update={
+                        "page_id": current_id,
+                        "output_path": self._qoder_output_path_for(page.category, current_id),
+                    }
+                )
             if page.parent == legacy_id:
                 page = page.model_copy(update={"parent": current_id})
             pages.append(page)
@@ -1021,11 +1030,14 @@ class RepoWikiService:
         from repo_wiki.scanner.docs_scanner import is_product_citation_source
         from repo_wiki.scanner.source_spans import SourceSpanExtractor
 
-        files = scanned_files if scanned_files is not None else list(
-            RepositoryScanner(self.config).iter_scanned_files()
+        files = (
+            scanned_files
+            if scanned_files is not None
+            else list(RepositoryScanner(self.config).iter_scanned_files())
         )
         extractor = SourceSpanExtractor()
         spans: list[EvidenceSpanRecord] = []
+
         # Reserve evidence for product code before large documentation and test trees.
         def priority(item: ScannedFile) -> tuple[bool, bool, str]:
             path = item.path
@@ -1040,11 +1052,18 @@ class RepoWikiService:
                 continue
             lines = item.text.splitlines()
             for span in extractor.extract_from_file(item.path, item.text):
-                spans.append(EvidenceSpanRecord(
-                    digest=span.digest, file_path=span.file, line_start=span.line_start,
-                    line_end=span.line_end, language=span.language, symbol=span.symbol,
-                    span_text="\n".join(lines[span.line_start - 1:span.line_end]), confidence=1.0,
-                ))
+                spans.append(
+                    EvidenceSpanRecord(
+                        digest=span.digest,
+                        file_path=span.file,
+                        line_start=span.line_start,
+                        line_end=span.line_end,
+                        language=span.language,
+                        symbol=span.symbol,
+                        span_text="\n".join(lines[span.line_start - 1 : span.line_end]),
+                        confidence=1.0,
+                    )
+                )
                 if len(spans) == 3000:
                     return spans
         return spans
@@ -1152,7 +1171,9 @@ class RepoWikiService:
             entry["section_source_count"] = int(stats.get("section_source_count", 0))
             entry["eligible_section_count"] = int(stats.get("eligible_section_count", 0))
             entry["sourced_section_count"] = int(stats.get("sourced_section_count", 0))
-            entry["section_source_pending_count"] = int(stats.get("section_source_pending_count", 0))
+            entry["section_source_pending_count"] = int(
+                stats.get("section_source_pending_count", 0)
+            )
             entry["scratch_target_count"] = len(stats.get("scratch_targets", []))
             entry["out_of_bounds_target_count"] = len(stats.get("out_of_bounds_targets", []))
             entry["missing_target_count"] = len(stats.get("missing_targets", []))
@@ -1164,7 +1185,10 @@ class RepoWikiService:
         return page_registry
 
     def _preflight_qoder_like_llm(
-        self, *, probe: bool = True, bundle: tuple[Any, LLMProviderConfig, dict[str, Any]] | None = None
+        self,
+        *,
+        probe: bool = True,
+        bundle: tuple[Any, LLMProviderConfig, dict[str, Any]] | None = None,
     ) -> tuple[tuple[Any, LLMProviderConfig, dict[str, Any]], Any]:
         """Resolve the LLM bundle and preflight it *before* any compose work.
 
@@ -1282,7 +1306,10 @@ class RepoWikiService:
             dependency_fingerprint,
             page_dependency_files,
         )
-        dependencies = page_dependency_files(plan.pages, evidence_bindings, snapshot, source_hashes or {})
+
+        dependencies = page_dependency_files(
+            plan.pages, evidence_bindings, snapshot, source_hashes or {}
+        )
         quality_warnings: list[dict[str, str]] = []
         target_mermaid_pages = max(1, math.ceil(len(pages_to_compose) * 0.3))
         compose_concurrency = self._resolve_llm_concurrency()
@@ -1471,10 +1498,20 @@ class RepoWikiService:
                 model_name=llm_config.model,
                 temperature=llm_config.temperature,
                 max_tokens=composer.request_max_tokens,
-                provider=json.dumps([llm_summary.get("mode"), llm_config.provider,
-                                     llm_summary.get("effective_provider"), llm_config.base_url]),
-                prompt=json.dumps([composer.system_prompt, input_data.rendered_prompt, llm_config.max_tokens]),
-                dependency_hash=dependency_fingerprint(dependencies[page.page_id], source_hashes or {}),
+                provider=json.dumps(
+                    [
+                        llm_summary.get("mode"),
+                        llm_config.provider,
+                        llm_summary.get("effective_provider"),
+                        llm_config.base_url,
+                    ]
+                ),
+                prompt=json.dumps(
+                    [composer.system_prompt, input_data.rendered_prompt, llm_config.max_tokens]
+                ),
+                dependency_hash=dependency_fingerprint(
+                    dependencies[page.page_id], source_hashes or {}
+                ),
             )
             estimated_tokens += page.estimated_tokens or 1000
 
@@ -2064,7 +2101,10 @@ class RepoWikiService:
             ranges: dict[tuple[str, int, int], None] = {}
             for ref in extract_citation_refs_with_lines(body):
                 line = body_lines[ref.line - 1].lstrip()
-                if line.startswith(("- ", "* ", "+ ")) and not FILE_LINK_PATTERN.sub("", line[2:]).strip():
+                if (
+                    line.startswith(("- ", "* ", "+ "))
+                    and not FILE_LINK_PATTERN.sub("", line[2:]).strip()
+                ):
                     # Diagram and page source lists do not substantiate prose claims.
                     continue
                 location = repository_citation_range(ref.raw, self.root)
@@ -2086,7 +2126,9 @@ class RepoWikiService:
                     if symbol and len(symbol) >= 4:
                         pattern = rf"(?<![A-Za-z0-9_]){re.escape(symbol)}(?![A-Za-z0-9_])"
                         if re.search(pattern, body) and re.search(pattern, span.span_text):
-                            citations.append(CiteBlock(span.file_path, span.line_start, span.line_end, symbol))
+                            citations.append(
+                                CiteBlock(span.file_path, span.line_start, span.line_end, symbol)
+                            )
             section = SectionSource(
                 section_id=heading,
                 page_id="",

@@ -68,7 +68,7 @@ def test_scanner_excludes_its_own_route_examples_but_keeps_product_routes(tmp_pa
     pseudo_source = tmp_path / "repo_wiki" / "scanner"
     pseudo_source.mkdir(parents=True)
     (pseudo_source / "repository_scanner.py").write_text(
-        "# Flask-style @app.route(\"/path\") without methods\n", encoding="utf-8"
+        '# Flask-style @app.route("/path") without methods\n', encoding="utf-8"
     )
     api_dir = tmp_path / "app"
     api_dir.mkdir()

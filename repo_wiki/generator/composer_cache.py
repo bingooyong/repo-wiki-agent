@@ -37,6 +37,7 @@ from repo_wiki.planner.schema import WikiPagePlan
 
 COMPOSER_VERSION = "2"
 
+
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -246,8 +247,11 @@ def compute_composer_input_hash(
     evidence_hash = compute_evidence_hash(input_data.evidence_binding)
     skeleton_hash = compute_skeleton_hash(input_data.skeleton)
     # A rendered prompt already contains the context actually visible to this page.
-    context_hash = (hashlib.sha256(prompt.encode()).hexdigest() if prompt is not None
-                    else compute_context_hash(input_data.context))
+    context_hash = (
+        hashlib.sha256(prompt.encode()).hexdigest()
+        if prompt is not None
+        else compute_context_hash(input_data.context)
+    )
 
     # Combine all hashes
     combined = "|".join(

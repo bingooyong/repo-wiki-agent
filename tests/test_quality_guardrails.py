@@ -585,7 +585,9 @@ if __name__ == "__main__":
     pytest.main([__file__, "-v"])
 
 
-def test_candidate_guardrails_accept_internal_relative_link_and_code_literal(tmp_path: Path) -> None:
+def test_candidate_guardrails_accept_internal_relative_link_and_code_literal(
+    tmp_path: Path,
+) -> None:
     content = tmp_path / "content"
     nested = content / "架构设计"
     nested.mkdir(parents=True)
@@ -608,5 +610,6 @@ def test_candidate_guardrails_report_placeholder_and_bad_links(tmp_path: Path) -
     assert result["valid"] is False
     assert result["placeholders"][0]["placeholder"] == "${unresolved}"
     assert [item["reason"] for item in result["broken_links"]] == [
-        "target does not exist", "target escapes candidate content root"
+        "target does not exist",
+        "target escapes candidate content root",
     ]

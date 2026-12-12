@@ -685,9 +685,7 @@ class RuleFirstPlanner:
             title="数据模型",
             category=WikiTaxonomyCategory.DATA_MODELS,
             parent=None,
-            source_requirements=SourceRequirement(
-                data_models=[dm.name for dm in product_models]
-            ),
+            source_requirements=SourceRequirement(data_models=[dm.name for dm in product_models]),
             sort_order=0,
             tags=["models", "schemas"],
         )
@@ -720,9 +718,7 @@ class RuleFirstPlanner:
             title="服务数据模型",
             category=WikiTaxonomyCategory.DATA_MODELS,
             parent="data-models-overview",
-            source_requirements=SourceRequirement(
-                data_models=[dm.name for dm in product_models]
-            ),
+            source_requirements=SourceRequirement(data_models=[dm.name for dm in product_models]),
             sort_order=11,
             tags=["models", "service-models"],
         )

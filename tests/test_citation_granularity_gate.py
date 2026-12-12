@@ -61,7 +61,9 @@ def _span(
     )
 
 
-def _binding(candidates: list[EvidenceCandidate], insufficient: bool = False) -> PageEvidenceBinding:
+def _binding(
+    candidates: list[EvidenceCandidate], insufficient: bool = False
+) -> PageEvidenceBinding:
     return PageEvidenceBinding(
         page_id="billing-service",
         doc_type="module",
@@ -166,9 +168,7 @@ class TestQoderRenderForms:
         assert rendered.count("src/a.py]") == 1
 
     def test_normalize_citation_ref_parses_file_uri_with_range(self):
-        assert (
-            normalize_citation_ref("file://src/a.py#L10-L20") == "src/a.py:10-20"
-        )
+        assert normalize_citation_ref("file://src/a.py#L10-L20") == "src/a.py:10-20"
         assert normalize_citation_ref("file://src/a.py#L7") == "src/a.py:7-7"
         assert normalize_citation_ref("file://src/a.py") == "src/a.py"
 
@@ -263,8 +263,7 @@ This prose includes `GET /path: response_type=json` and a `repo` placeholder.
         source = source_dir / "with space.py"
         source.write_text("one\ntwo\n", encoding="utf-8")
         markdown = (
-            "[first](file://src/with%20space.py#L1)\n"
-            "[second](file://src/with%20space.py#L2)\n"
+            "[first](file://src/with%20space.py#L1)\n[second](file://src/with%20space.py#L2)\n"
         )
         original_open = Path.open
         opened_paths: list[Path] = []
@@ -280,9 +279,7 @@ This prose includes `GET /path: response_type=json` and a `repo` placeholder.
         assert opened_paths == [source]
 
     def test_granularity_coverages_page_level(self):
-        good = citation_stats(
-            "**章节来源**\n- [a](file://src/a.py#L1-L2)\n"
-        )
+        good = citation_stats("**章节来源**\n- [a](file://src/a.py#L1-L2)\n")
         bad = citation_stats("<cite>src/a.py:1-2</cite>")
         coverages = granularity_coverages([good, bad])
         assert coverages["link_form_coverage"] == 0.5
@@ -363,7 +360,9 @@ class TestPageContractWiring:
             _candidate(_span("src/billing/service.py", "settle", 10, 15)),
         ]
         render = _service(tmp_path)._append_section_sources
-        selected = render("## 结算\n结算完成。<cite>src/billing/service.py:12-14</cite>", candidates)
+        selected = render(
+            "## 结算\n结算完成。<cite>src/billing/service.py:12-14</cite>", candidates
+        )
         assert "file://src/billing/service.py#L12-L14" in selected
         assert "file://src/billing/service.py#L1-L3" not in selected
         outside = render("## 结算\n结算完成。<cite>src/billing/service.py:14-18</cite>", candidates)
@@ -645,8 +644,7 @@ class TestManifestAndParity:
         (tmp_path / "src/a.py").write_text("def f():\n    return 1\n# end\n")
         cite = CiteBlock("src/a.py", 1, 3).render_qoder_link()
         markdown = (
-            "# T\n\n**章节来源**\n- " + cite + "\n\n"
-            + render_page_cite_block(["src/a.py"]) + "\n"
+            "# T\n\n**章节来源**\n- " + cite + "\n\n" + render_page_cite_block(["src/a.py"]) + "\n"
         )
         page_file = tmp_path / "page.md"
         page_file.write_text(markdown, encoding="utf-8")
@@ -680,13 +678,10 @@ class TestManifestAndParity:
         content.mkdir()
         cite = CiteBlock("src/a.py", 1, 3).render_qoder_link()
         (content / "overview.md").write_text(
-            "# T\n\n**章节来源**\n- " + cite + "\n\n"
-            + render_page_cite_block(["src/a.py"]) + "\n",
+            "# T\n\n**章节来源**\n- " + cite + "\n\n" + render_page_cite_block(["src/a.py"]) + "\n",
             encoding="utf-8",
         )
-        (content / "plain.md").write_text(
-            "# T\n\n<cite>src/a.py:1-3</cite>\n", encoding="utf-8"
-        )
+        (content / "plain.md").write_text("# T\n\n<cite>src/a.py:1-3</cite>\n", encoding="utf-8")
         report = create_parity_report(tmp_path)
         by_name = {m.metric_name: m for m in report.metrics}
         assert by_name["link_form_coverage"].measured_value == 0.5

@@ -158,7 +158,9 @@ def citation_in_evidence(
         first, last = span.get("line_start"), span.get("line_end")
         if span.get("path") != path or type(first) is not int or type(last) is not int:
             continue
-        if 1 <= first <= last and (start is None or (end is not None and first <= start <= end <= last)):
+        if 1 <= first <= last and (
+            start is None or (end is not None and first <= start <= end <= last)
+        ):
             return True
     return False
 

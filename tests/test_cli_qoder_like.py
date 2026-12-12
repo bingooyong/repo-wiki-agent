@@ -24,7 +24,9 @@ from repo_wiki.orchestration.release_publisher import (
 runner = CliRunner()
 
 
-def test_generate_output_uses_canonical_runs_bucket(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_generate_output_uses_canonical_runs_bucket(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     captured: dict[str, object] = {}
 
     def capture(_command: str, _config: Path | None, **kwargs: object) -> None:

@@ -284,7 +284,12 @@ class TestWriteQoderLikeContent:
         )
 
         written, _ = writer.write_markdown_pages(
-            [(source, "# API\n<!-- repo-wiki:manual:start -->default<!-- repo-wiki:manual:end -->\n")],
+            [
+                (
+                    source,
+                    "# API\n<!-- repo-wiki:manual:start -->default<!-- repo-wiki:manual:end -->\n",
+                )
+            ],
             previous_pages={source: previous},
         )
 
@@ -325,7 +330,9 @@ class TestWriteQoderLikeContent:
         assert "[Broken](missing.py)" in content
         assert "[Code](beta.md)" in content
         assert "[Manual](beta.md)" in content
-        assert "missing.py" in list(broken_links(writer.content_dir / mapping[source], writer.content_dir))
+        assert "missing.py" in list(
+            broken_links(writer.content_dir / mapping[source], writer.content_dir)
+        )
 
     def test_write_markdown_pages_filters_by_manifest_plan(self, tmp_path):
         profile = EvalOutputProfile(

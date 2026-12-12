@@ -482,9 +482,7 @@ def _recompute_qoder_comparison_report(
             ),
             "toc_coverage": _metric_score(metrics_by_name.get("toc_presence")),
             "citation_coverage": _metric_score(metrics_by_name.get("citation_coverage")),
-            "file_line_reference_coverage": _compute_file_line_citation_coverage(
-                comparison_target
-            ),
+            "file_line_reference_coverage": _compute_file_line_citation_coverage(comparison_target),
             "mermaid_coverage": _metric_score(metrics_by_name.get("mermaid_presence")),
             "prose_list_ratio": _metric_score(metrics_by_name.get("prose_list_ratio")),
             "api_aggregation_quality": _metric_score(metrics_by_name.get("api_aggregation")),

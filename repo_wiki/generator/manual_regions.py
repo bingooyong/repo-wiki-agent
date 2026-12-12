@@ -29,7 +29,7 @@ def preserve_manual_regions(old: str, markdown: str) -> str:
     old_blocks = [old[a:b] for a, b in manual_regions(old)]
     for (a, b), block in reversed(list(zip(new_regions, old_blocks, strict=False))):
         markdown = markdown[:a] + block + markdown[b:]
-    for block in old_blocks[len(new_regions):]:
+    for block in old_blocks[len(new_regions) :]:
         markdown = markdown.rstrip("\r\n") + "\n\n" + block + "\n"
     return markdown
 

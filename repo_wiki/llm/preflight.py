@@ -297,9 +297,7 @@ def _probe_content(config: LLMProviderConfig, data: Any) -> str:
     if uses_anthropic_compatible_api(config):
         blocks = data.get("content") or []
         if isinstance(blocks, list):
-            return "".join(
-                str(b.get("text") or "") for b in blocks if isinstance(b, dict)
-            ).strip()
+            return "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict)).strip()
         return ""
     choices = data.get("choices") or []
     if isinstance(choices, list) and choices and isinstance(choices[0], dict):

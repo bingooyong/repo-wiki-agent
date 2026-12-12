@@ -223,8 +223,7 @@ class TestCoreEntityPurity:
         ]
         modules = [{"name": "core", "domain": "unknown", "service_family": "python-backend"}]
         endpoints = [
-            {"module": f"api{i}", "handler": "def f(): return value in container"}
-            for i in range(5)
+            {"module": f"api{i}", "handler": "def f(): return value in container"} for i in range(5)
         ]
         aggregator = DataModelAggregator(models=models, modules=modules, endpoints=endpoints)
         model = aggregator.data_models[0]
@@ -328,7 +327,9 @@ class TestLanguageFrameworkDetection:
         (tmp_path / "package.json").write_text(
             json.dumps({"dependencies": {"express": "^4.0.0"}}), encoding="utf-8"
         )
-        (tmp_path / "server.js").write_text("const express = require('express')\n", encoding="utf-8")
+        (tmp_path / "server.js").write_text(
+            "const express = require('express')\n", encoding="utf-8"
+        )
         snapshot = self._scan(tmp_path)
         assert snapshot.repository.language == "javascript"
         assert snapshot.repository.framework == "express"
@@ -415,9 +416,7 @@ class TestCuratedConflictVisibility:
         assert all(c["resolution"] == "kept-curated" for c in conflicts)
         fields = {c["field"] for c in conflicts}
         assert "repository.framework" in fields  # typer-cli (curated) vs typer (scanned)
-        framework_conflict = next(
-            c for c in conflicts if c["field"] == "repository.framework"
-        )
+        framework_conflict = next(c for c in conflicts if c["field"] == "repository.framework")
         assert framework_conflict["curated_value"] == "typer-cli"
         assert framework_conflict["scanned_value"] == "typer"
 
@@ -447,9 +446,7 @@ class TestUnresolvedPlaceholderVerifier:
             "# Architecture\n\nGovernance: ${foo}\n", encoding="utf-8"
         )
         result = VerifierService(tmp_path).verify(ci=True)
-        check = next(
-            c for c in result["checks"] if c["name"] == "unresolved-placeholders"
-        )
+        check = next(c for c in result["checks"] if c["name"] == "unresolved-placeholders")
         assert check["status"] == "FAIL"
         assert check["gate_type"] == "HARD"
         assert check["reason_code"] == "CONTENT_UNRESOLVED_PLACEHOLDER"
@@ -463,8 +460,7 @@ class TestUnresolvedPlaceholderVerifier:
     def test_clean_docs_pass_and_code_samples_ignored(self, tmp_path: Path) -> None:
         (tmp_path / "docs").mkdir()
         (tmp_path / "docs" / "01-architecture.md").write_text(
-            "# Architecture\n\nUse `export KEY=${HOME}` in shells:\n\n"
-            "```bash\necho ${HOME}\n```\n",
+            "# Architecture\n\nUse `export KEY=${HOME}` in shells:\n\n```bash\necho ${HOME}\n```\n",
             encoding="utf-8",
         )
         check = VerifierService(tmp_path)._check_unresolved_placeholders()
@@ -492,9 +488,7 @@ class TestGeneratedOutputProtectsCuratedFacts:
             module_document_contract("demo"),
         ]
         offenders = [
-            c.output_path
-            for c in contracts
-            if Path(c.output_path).name in _CURATED_FACT_FILES
+            c.output_path for c in contracts if Path(c.output_path).name in _CURATED_FACT_FILES
         ]
         assert offenders == []
 

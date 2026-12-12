@@ -284,9 +284,7 @@ def test_docs_inventory_does_not_treat_agents_or_eval_reports_as_product_source_
 ) -> None:
     _write_conduit_fixture(tmp_path)
     (tmp_path / "docs" / "eval").mkdir()
-    (tmp_path / "docs" / "eval" / "round1.md").write_text(
-        "# Evaluation\n", encoding="utf-8"
-    )
+    (tmp_path / "docs" / "eval" / "round1.md").write_text("# Evaluation\n", encoding="utf-8")
 
     inventory = scan_repository_docs_inventory(
         tmp_path, _source_inventory(), incremental=False, persist_cache=False

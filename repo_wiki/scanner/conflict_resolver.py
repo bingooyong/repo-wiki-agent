@@ -100,7 +100,11 @@ def resolve_source_docs_conflicts(
             fact_key = claim.get("fact_key")
             source_value = claim.get("source_value")
             doc_value = claim.get("doc_value")
-            if not (isinstance(fact_key, str) and isinstance(source_value, str) and isinstance(doc_value, str)):
+            if not (
+                isinstance(fact_key, str)
+                and isinstance(source_value, str)
+                and isinstance(doc_value, str)
+            ):
                 continue
             if not all(value.strip() for value in (fact_key, source_value, doc_value)):
                 continue

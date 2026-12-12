@@ -107,7 +107,7 @@ def collect_knowledge_stats(root: Path) -> dict[str, Any]:
             missing_modules.append(module_id)
             continue
         module_dir, doc = found[0].parent, found[1]
-        for card_type in (doc.get("kk_cards") or {}):
+        for card_type in doc.get("kk_cards") or {}:
             card_type_counts[card_type] = card_type_counts.get(card_type, 0) + 1
             declared_repo_cards = doc.get("kk_repo_cards") or []
             is_repo_card = card_type in declared_repo_cards or card_type in REPO_CARD_TYPES

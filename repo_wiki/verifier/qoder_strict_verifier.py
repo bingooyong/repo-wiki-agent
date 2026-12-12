@@ -732,7 +732,9 @@ class QoderLikeVerifierService(VerifierService):
             stats = citation_stats(text, source_root, evidence_spans=spans)
             per_page.append(stats)
             if stats["noncanonical_source_labels"]:
-                label_violations.append({"page": relative, "labels": stats["noncanonical_source_labels"]})
+                label_violations.append(
+                    {"page": relative, "labels": stats["noncanonical_source_labels"]}
+                )
         if not per_page:
             return self._skip_check("citation-granularity", "No Markdown pages")
 
@@ -757,14 +759,20 @@ class QoderLikeVerifierService(VerifierService):
             "sourced_sections": sum(stats["sourced_section_count"] for stats in per_page),
             "diagrams": sum(stats["mermaid_block_count"] for stats in per_page),
             "sourced_diagrams": sum(stats["sourced_diagram_count"] for stats in per_page),
-            "diagrams_missing_source_block": sum(stats["diagram_source_missing_count"] for stats in per_page),
+            "diagrams_missing_source_block": sum(
+                stats["diagram_source_missing_count"] for stats in per_page
+            ),
         }
         if label_violations or details["diagrams_missing_source_block"]:
             return CheckResult(
                 name="qoder-citation-granularity",
                 status="FAIL",
                 message="Each diagram needs a source block and source labels must be canonical",
-                details={**details, "label_violations": label_violations[:30], "below_threshold": below},
+                details={
+                    **details,
+                    "label_violations": label_violations[:30],
+                    "below_threshold": below,
+                },
                 reason_code="QODER_CITATION_GRANULARITY_LOW",
                 gate_type=GateType.HARD,
             )
@@ -790,11 +798,15 @@ class QoderLikeVerifierService(VerifierService):
         metadata = payload.get("metadata")
         versioned = isinstance(metadata, dict) and "citation_provenance_version" in metadata
         registry = payload.get("page_registry")
-        entries = {
-            entry["path"]: entry
-            for entry in registry
-            if isinstance(entry, dict) and isinstance(entry.get("path"), str)
-        } if isinstance(registry, list) else {}
+        entries = (
+            {
+                entry["path"]: entry
+                for entry in registry
+                if isinstance(entry, dict) and isinstance(entry.get("path"), str)
+            }
+            if isinstance(registry, list)
+            else {}
+        )
         return versioned, entries
 
     def _check_qoder_citation_evidence_scope(self) -> CheckResult:
@@ -806,7 +818,12 @@ class QoderLikeVerifierService(VerifierService):
 
         content_dir = self._find_content_dir()
         versioned, entries = self._declared_citation_evidence()
-        if not content_dir or not (versioned or any("evidence_roots" in entry or "evidence_spans" in entry for entry in entries.values())):
+        if not content_dir or not (
+            versioned
+            or any(
+                "evidence_roots" in entry or "evidence_spans" in entry for entry in entries.values()
+            )
+        ):
             return self._skip_check("citation-evidence-scope", "No page evidence declarations")
         source_root = self._source_root_for_citations()
         invalid: list[dict[str, Any]] = []
@@ -817,7 +834,9 @@ class QoderLikeVerifierService(VerifierService):
             if not isinstance(roots, list) or not all(isinstance(root, str) for root in roots):
                 invalid.append({"page": rel, "problem": "invalid evidence_roots"})
                 continue
-            if (versioned or spans is not None) and (not isinstance(spans, list) or not all(isinstance(span, dict) for span in spans)):
+            if (versioned or spans is not None) and (
+                not isinstance(spans, list) or not all(isinstance(span, dict) for span in spans)
+            ):
                 invalid.append({"page": rel, "problem": "missing or invalid evidence_spans"})
                 continue
             try:
@@ -830,12 +849,16 @@ class QoderLikeVerifierService(VerifierService):
                     continue
                 normalized = normalize_citation_ref(ref.raw, source_root).removeprefix("source:")
                 path = normalized.split(":", 1)[0].strip()
-                if (roots and not _within_evidence_roots(path, roots)) or (spans is not None and not citation_in_evidence(ref.raw, spans, source_root)):
+                if (roots and not _within_evidence_roots(path, roots)) or (
+                    spans is not None and not citation_in_evidence(ref.raw, spans, source_root)
+                ):
                     invalid.append({"page": rel, "line": ref.line, "citation": ref.raw})
         return CheckResult(
             name="qoder-citation-evidence-scope",
             status="FAIL" if invalid else "PASS",
-            message=f"{len(invalid)} citation evidence-scope violations" if invalid else "Citations respect declared page evidence",
+            message=f"{len(invalid)} citation evidence-scope violations"
+            if invalid
+            else "Citations respect declared page evidence",
             details={"invalid": invalid[:30], "invalid_count": len(invalid)},
             reason_code="QODER_CITATION_EVIDENCE_SCOPE" if invalid else "",
             gate_type=GateType.HARD,
@@ -1940,12 +1963,19 @@ class QoderLikeVerifierService(VerifierService):
                 if path not in source_lines:
                     source_path = source_root / path
                     try:
-                        source_lines[path] = source_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                        source_lines[path] = source_path.read_text(
+                            encoding="utf-8", errors="ignore"
+                        ).splitlines()
                     except OSError:
                         continue
-                excerpts.setdefault(ref.line, []).append("\n".join(source_lines[path][start - 1 : end]))
+                excerpts.setdefault(ref.line, []).append(
+                    "\n".join(source_lines[path][start - 1 : end])
+                )
             page_coverage = build_claim_coverage(
-                text, page=rel, valid_repo_citation_lines=set(excerpts), cited_source_lines=excerpts if require_support else None
+                text,
+                page=rel,
+                valid_repo_citation_lines=set(excerpts),
+                cited_source_lines=excerpts if require_support else None,
             )
             page_total = page_coverage["total"]
             page_covered = page_coverage["covered"]

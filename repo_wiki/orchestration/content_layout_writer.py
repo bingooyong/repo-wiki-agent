@@ -926,9 +926,7 @@ class ContentLayoutWriter:
 
             self._assert_safe_output_path(output_file)
             output_file.parent.mkdir(parents=True, exist_ok=True)
-            write_generated_markdown(
-                output_file, markdown, (previous_pages or {}).get(source_path)
-            )
+            write_generated_markdown(output_file, markdown, (previous_pages or {}).get(source_path))
             written.append(str(relative_path))
             stats["path_mappings"].append(
                 {"source_path": source_path, "relative_path": str(relative_path)}
