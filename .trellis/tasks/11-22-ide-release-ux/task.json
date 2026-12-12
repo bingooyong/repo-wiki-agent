@@ -12,7 +12,7 @@
   "assignee": "bingooyong",
   "createdAt": "2026-11-22",
   "completedAt": null,
-  "branch": null,
+  "branch": "bingooyong/ide-release-ux",
   "base_branch": "main",
   "worktree_path": null,
   "commit": null,
@@ -20,7 +20,14 @@
   "subtasks": [],
   "children": [],
   "parent": "11-22-qoder-plus-roadmap",
-  "relatedFiles": [],
+  "relatedFiles": [
+    "extensions/repo-wiki-browser/src/extension.ts",
+    "extensions/repo-wiki-browser/src/releaseStatus.ts",
+    "extensions/repo-wiki-browser/test/release.test.js",
+    "extensions/repo-wiki-browser/test/cursorHost.js",
+    "README.md",
+    "docs/00-overview.md"
+  ],
   "notes": "2026-12-04: extension lifecycle UI and Node integration coverage implemented. Cursor 1.147.0 temporary-profile host loaded the development extension and exercised activation/sidebar/preview; a full real READY release remains unavailable (G11 QODER_META_ROOT_MISSING), so READY end-to-end acceptance stays open.",
   "meta": {}
 }

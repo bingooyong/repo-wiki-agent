@@ -29,6 +29,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
 
+from repo_wiki.verifier.markdown_quality import outside_fences, prose_counts
+
 # Public schema version for serialized metric registry (bump when definitions change).
 PARITY_METRIC_SCHEMA_VERSION = "1.1.0"
 
@@ -851,9 +853,9 @@ class ParityMetricExtractor:
         for f in content_dir.rglob("*.md"):
             try:
                 content = f.read_text(encoding="utf-8")
-                prose = self._count_prose_chars(content)
+                prose, non_code = prose_counts(content)
                 total_prose += prose
-                total_chars += len(content)
+                total_chars += non_code
             except Exception:
                 continue
 
@@ -887,6 +889,7 @@ class ParityMetricExtractor:
         for f in content_dir.rglob("*.md"):
             try:
                 content = f.read_text(encoding="utf-8")
+                content = "".join(line for _, line in outside_fences(content))
                 # Count prose paragraphs (non-empty lines that aren't lists)
                 lines = content.split("\n")
                 prose_paras = sum(

@@ -1,3 +1,6 @@
 {"file": ".trellis/tasks/11-22-ia-page-quality/research/ia-page-contracts.md", "reason": "IA 目标形态、页面合同与新增 HARD 检查"}
 {"file": "docs/qoder-repo-wiki-design-analysis.md", "reason": "文档中心三层结构与六类差距诊断依据"}
 {"file": "docs/handoffs/repo-wiki-2026-12-06-composer-closeout-handoff.md", "reason": "Composer 增量已集成，2026-12-06 本地交付范围与运行验收边界"}
+{"file": "repo_wiki/planner/schema.py", "reason": "固定根页面、阅读路径、既有 API 章节和证据合同"}
+{"file": "repo_wiki/orchestration/content_layout_writer.py", "reason": "按最终路径落盘并重定位页面链接"}
+{"file": "repo_wiki/verifier/markdown_quality.py", "reason": "围栏外正文、页面体量与相对文件目标的公共口径"}

@@ -97,6 +97,17 @@ def compute_page_plan_hash(page: WikiPagePlan) -> str:
         page.output_path,
         page.generation_mode.value,
         str(page.sort_order),
+        json.dumps(
+            page.model_dump(
+                include={
+                    "required_sections",
+                    "evidence_requirements",
+                    "diagram_requirements",
+                    "fallback_policy",
+                }
+            ),
+            sort_keys=True,
+        ),
     ]
 
     # Source requirements

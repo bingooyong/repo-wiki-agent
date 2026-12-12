@@ -93,13 +93,13 @@ repo-wiki verify --profile qoder-like --ci --output .repo-agent-eval
 repo-wiki release-publish --output .repo-agent-eval
 ```
 
-插件默认读取：
+VS Code / Cursor 插件从以下已发布的 manifest 打开长文导航：
 
 ```text
 .repo-agent-eval/repowiki/zh/manifest.json
 ```
 
-如果只生成 run 目录但未执行 `release-publish`，插件可能看不到可浏览 Wiki。
+`generate` 创建 **run**，保存本次生成的过程产物。**strict verify** 判定这个候选是否通过质量门禁。`release-publish` 把通过发布门禁的候选发布为稳定的 **READY release**。侧栏可读取候选 manifest 和 strict 报告提示下一步，浏览内容来自已发布的 release。
 
 这里的 `run` 是生成过程产物，`strict verify` 判定候选质量，`release` 是 READY
 稳定发布面；插件只读取 `.repo-agent-eval/repowiki/zh/manifest.json` 及其发布内容，不会
@@ -214,8 +214,8 @@ atomic publisher 的 backup/restore 行为负责。
 
 当前插件能力：
 
-- 浏览 `.repo-agent-eval/repowiki/zh/manifest.json` 中 READY release 的 `navigation_tree`；
-- 打开生成的 Markdown 预览；
+- 无法浏览时，侧栏区分尚未生成、尚未通过验证、已验证未发布、release 非 READY、READY 导航为空或页面不可读，并提供生成、验证或发布按钮。
+- 打开 READY 导航中的长文，查看逐页的新鲜度、验证、引用和生成信息。点击源码引用可定位到文件行号。发布物声明知识卡索引时，「浏览知识卡」可打开卡片预览。
 - 触发 `Repo Wiki: Update Wiki`，向集成终端发送 `repoWikiBrowser.generateCommand`，并按 source 策略注入非空 `LLM_*`；
 - 可视化配置 provider / model / base URL / `api_key_env`（Configure LLM Settings）；
 - 用 SecretStorage 保存/清除 API Key（Set / Clear LLM API Key）；
@@ -225,7 +225,6 @@ atomic publisher 的 backup/restore 行为负责。
 当前插件限制：
 
 - 扩展不内嵌 Python，也不直接调用 LLM；
-- 未执行 `release-publish` 时可能看不到可浏览 Wiki；
 - 旧 VSIX 可能没有 LLM UI，需从本仓按下面步骤重新打包。
 
 重新打包插件：

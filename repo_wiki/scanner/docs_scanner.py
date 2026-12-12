@@ -303,7 +303,7 @@ def _flatten_source_tokens(source_inventory: dict[str, Any]) -> tuple[set[str], 
                 if isinstance(val, str) and val.strip():
                     token = val.strip()
                     if "/" in token or "." in token:
-                        paths.add(token.lower())
+                        paths.add(token)
                     for piece in re.findall(r"[A-Za-z_][A-Za-z0-9_-]{2,}", token):
                         names.add(piece.lower())
     return names, paths
@@ -377,6 +377,7 @@ def _specificity(text: str) -> float:
 
 
 _PLAUSIBLE_REL_PATH = re.compile(r"^[A-Za-z0-9_./\\-]+$")
+<<<<<<< ours
 _MARKDOWN_LINK_TARGET_RE = re.compile(r"(?<!!)\[[^\]\n]*\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 _VERSIONED_SCHEMA_REFERENCE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*/v?\d+(?:\.\d+)+$")
 
@@ -399,6 +400,20 @@ _RUNTIME_ARTIFACT_DIRS = frozenset(
         "state",
     }
 )
+=======
+_EXTERNAL_URL = re.compile(r"https?://[^\s<>\]`'\"|)]+", re.IGNORECASE)
+_REPO_PATH_MENTION = re.compile(
+    r"(?<![A-Za-z0-9_./-])(?:src|app|repo_wiki|docs|tests)/[A-Za-z0-9_./-]+"
+)
+_CURRENT_SYMBOL = re.compile(
+    r"\b(?:[A-Z][A-Za-z0-9]*(?:Service|Api|API|Model)|"
+    r"[A-Za-z][A-Za-z0-9_-]*[-_](?:service|api|model))\b"
+)
+_SOURCE_FILE_SUFFIXES = _DOC_SUFFIXES | {
+    ".cfg", ".go", ".ini", ".java", ".js", ".json", ".jsx", ".kt", ".lock",
+    ".proto", ".py", ".sh", ".sql", ".toml", ".ts", ".tsx", ".yaml", ".yml",
+}
+>>>>>>> theirs
 
 
 def _is_plausible_rel_path(value: str) -> bool:
@@ -491,8 +506,9 @@ def _without_fenced_code(text: str) -> str:
 
 
 def _extract_claims(text: str) -> tuple[set[str], set[str]]:
-    service_like: set[str] = set()
+    text = _EXTERNAL_URL.sub(" ", text)
     path_like: set[str] = set()
+<<<<<<< ours
     text = _without_fenced_code(text)
     for m in re.findall(r"`([^`]+)`", text):
         if _is_file_reference(m):
@@ -503,6 +519,24 @@ def _extract_claims(text: str) -> tuple[set[str], set[str]]:
         if token.lower().endswith(("service", "api", "model", "router")):
             service_like.add(token.lower())
     return service_like, path_like
+=======
+    names = {match.group().lower() for match in _CURRENT_SYMBOL.finditer(text)}
+    for token in [*re.findall(r"`([^`\n]+)`", text), *_REPO_PATH_MENTION.findall(text)]:
+        token = token.rstrip(".")
+        path = Path(token)
+        filename = path.name
+        if (
+            _is_plausible_rel_path(token)
+            and not token.startswith(("/", "\\"))
+            and ".." not in path.parts
+            and not any(part in {".repo-agent-eval", ".repo-wiki"} for part in path.parts)
+            and filename not in {".env", ".repo-wiki.yaml", "repo-wiki.yaml"}
+            and not filename.startswith(".env.")
+            and (len(path.parts) > 1 and path.suffix or path.suffix in _SOURCE_FILE_SUFFIXES)
+        ):
+            path_like.add(token)
+    return names, path_like
+>>>>>>> theirs
 
 
 def _extract_markdown_link_targets(text: str) -> set[str]:
@@ -672,7 +706,11 @@ class DocumentationScanner:
         self.cache_path.parent.mkdir(parents=True, exist_ok=True)
         self.cache_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
+<<<<<<< ours
     _SKIP_DIRS = frozenset({".git", "node_modules", ".venv"}) | PROCESS_SCRATCH_DIRS
+=======
+    _SKIP_DIRS = PROCESS_SCRATCH_DIRS | {".git", "node_modules", ".venv"}
+>>>>>>> theirs
 
     def _is_skipped_path(self, path: Path) -> bool:
         try:
@@ -815,11 +853,24 @@ class DocumentationScanner:
                 [
                     p
                     for p in claim_paths
+<<<<<<< ours
                     if (
                         p.casefold() not in paths
                         and not _matches_source_file_reference(p, source_files)
                         and not _repo_path_exists(self.repo_root, p, doc)
                     )
+=======
+                    if p not in paths
+                    and not _repo_path_exists(self.repo_root, p)
+                    and not _repo_path_exists(doc.parent, p)
+                ]
+            )
+            conflicting_claims = sorted(
+                [
+                    n
+                    for n in claim_names
+                    if n not in names and n.endswith(("service", "api", "model"))
+>>>>>>> theirs
                 ]
             )
             # A bare term such as ``UserService`` or ``API`` is not a competing

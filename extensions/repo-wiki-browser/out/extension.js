@@ -45,7 +45,7 @@ const fs = __importStar(require("fs"));
 const js_yaml_1 = __importDefault(require("js-yaml"));
 const path = __importStar(require("path"));
 const vscode = __importStar(require("vscode"));
-const hostLoop_1 = require("./hostLoop");
+const releaseStatus_1 = require("./releaseStatus");
 const SECRET_LLM_API_KEY = 'repoWikiBrowser.llm.apiKey';
 const DEFAULT_LLM_API_KEY_ENV = 'REPO_WIKI_LLM_API_KEY';
 const DEFAULT_LLM_SOURCE = 'extension';
@@ -56,11 +56,12 @@ const RELEASE_META_DIR = 'meta';
 let sidebarProvider;
 function activate(context) {
     sidebarProvider = new RepoWikiSidebarProvider(context.extensionUri, context.secrets);
-    context.subscriptions.push(vscode.window.registerWebviewViewProvider('repoWikiBrowser.sidebar', sidebarProvider), vscode.commands.registerCommand('repoWikiBrowser.openViewer', () => sidebarProvider.openDefaultPage()), vscode.commands.registerCommand('repoWikiBrowser.openKnowledgeCards', () => sidebarProvider.openKnowledgeCards()), vscode.commands.registerCommand('repoWikiBrowser.refreshTree', () => sidebarProvider.refresh()), vscode.commands.registerCommand('repoWikiBrowser.runVerify', () => runTerminalCommand('Repo Wiki Verify', hostLoop_1.DEFAULT_VERIFY_COMMAND)), vscode.commands.registerCommand('repoWikiBrowser.updateWiki', () => runUpdateWiki(context.secrets)), vscode.commands.registerCommand('repoWikiBrowser.releasePublish', () => runTerminalCommand('Repo Wiki Release Publish', hostLoop_1.DEFAULT_PUBLISH_COMMAND)), vscode.commands.registerCommand('repoWikiBrowser.syncWiki', () => runTerminalCommand('Repo Wiki Sync', 'repo-wiki sync')), vscode.commands.registerCommand('repoWikiBrowser.configureLlm', () => configureLlmSettings(context.secrets)), vscode.commands.registerCommand('repoWikiBrowser.setApiKey', () => setLlmApiKey(context.secrets)), vscode.commands.registerCommand('repoWikiBrowser.clearApiKey', () => clearLlmApiKey(context.secrets)), vscode.commands.registerCommand('repoWikiBrowser.testLlmConfig', () => testLlmConfig(context.secrets)), vscode.commands.registerCommand('repoWikiBrowser.openPage', (pageIdOrPath) => sidebarProvider.openPageCommand(pageIdOrPath)), vscode.commands.registerCommand('repoWikiBrowser.openSourceCitation', (citation) => openSourceCitation(citation)), vscode.window.onDidChangeActiveTextEditor(() => sidebarProvider.refresh()), vscode.workspace.onDidChangeConfiguration((e) => {
+    context.subscriptions.push(vscode.window.registerWebviewViewProvider('repoWikiBrowser.sidebar', sidebarProvider), vscode.commands.registerCommand('repoWikiBrowser.openViewer', () => sidebarProvider.openDefaultPage()), vscode.commands.registerCommand('repoWikiBrowser.openKnowledgeCards', () => sidebarProvider.openKnowledgeCards()), vscode.commands.registerCommand('repoWikiBrowser.refreshTree', () => sidebarProvider.refresh()), vscode.commands.registerCommand('repoWikiBrowser.runVerify', () => runTerminalCommand('Repo Wiki Verify', releaseStatus_1.DEFAULT_VERIFY_COMMAND)), vscode.commands.registerCommand('repoWikiBrowser.updateWiki', () => runUpdateWiki(context.secrets)), vscode.commands.registerCommand('repoWikiBrowser.releasePublish', () => runTerminalCommand('Repo Wiki Release Publish', releaseStatus_1.DEFAULT_PUBLISH_COMMAND)), vscode.commands.registerCommand('repoWikiBrowser.syncWiki', () => runTerminalCommand('Repo Wiki Sync', 'repo-wiki sync')), vscode.commands.registerCommand('repoWikiBrowser.configureLlm', () => configureLlmSettings(context.secrets)), vscode.commands.registerCommand('repoWikiBrowser.setApiKey', () => setLlmApiKey(context.secrets)), vscode.commands.registerCommand('repoWikiBrowser.clearApiKey', () => clearLlmApiKey(context.secrets)), vscode.commands.registerCommand('repoWikiBrowser.testLlmConfig', () => testLlmConfig(context.secrets)), vscode.commands.registerCommand('repoWikiBrowser.openPage', (pageIdOrPath) => sidebarProvider.openPageCommand(pageIdOrPath)), vscode.commands.registerCommand('repoWikiBrowser.openSourceCitation', (citation) => openSourceCitation(citation)), vscode.window.onDidChangeActiveTextEditor(() => sidebarProvider.refresh()), vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration('repoWikiBrowser')) {
             sidebarProvider.refresh();
         }
     }));
+    return { extendMarkdownIt };
 }
 function deactivate() { }
 class RepoWikiSidebarProvider {
@@ -95,10 +96,10 @@ class RepoWikiSidebarProvider {
                     runUpdateWiki(this.secrets);
                     break;
                 case 'verify':
-                    runTerminalCommand('Repo Wiki Verify', hostLoop_1.DEFAULT_VERIFY_COMMAND);
+                    runTerminalCommand('Repo Wiki Verify', releaseStatus_1.DEFAULT_VERIFY_COMMAND);
                     break;
                 case 'publish':
-                    runTerminalCommand('Repo Wiki Release Publish', hostLoop_1.DEFAULT_PUBLISH_COMMAND);
+                    runTerminalCommand('Repo Wiki Release Publish', releaseStatus_1.DEFAULT_PUBLISH_COMMAND);
                     break;
                 case 'sync':
                     runTerminalCommand('Repo Wiki Sync', 'repo-wiki sync');
@@ -138,7 +139,7 @@ class RepoWikiSidebarProvider {
         }
         const llmInfo = await loadLlmDisplayInfo(workspaceRoot, this.secrets);
         this.source = discoverWikiSource(workspaceRoot, this.selectedRunKey);
-        const diagnosis = (0, hostLoop_1.diagnoseReadyGap)(workspaceRoot, Boolean(this.source));
+        const diagnosis = (0, releaseStatus_1.diagnoseReadyGap)(workspaceRoot, Boolean(this.source));
         this.selectedRunKey = this.source?.runKey;
         this.fileById.clear();
         if (this.source) {
@@ -162,8 +163,8 @@ class RepoWikiSidebarProvider {
         const source = discoverWikiSource(workspaceRoot, this.selectedRunKey);
         const defaultFile = source?.files.find((file) => file.relativePath.endsWith('00-overview.md')) ?? source?.files[0];
         if (!defaultFile) {
-            const gap = (0, hostLoop_1.diagnoseReadyGap)(workspaceRoot, false);
-            vscode.window.showInformationMessage((0, hostLoop_1.readyGapCopy)(gap, this.locale).detail);
+            const gap = (0, releaseStatus_1.diagnoseReadyGap)(workspaceRoot, false);
+            vscode.window.showInformationMessage((0, releaseStatus_1.readyGapCopy)(gap, this.locale).detail);
             return;
         }
         openMarkdownPreview(defaultFile.absolutePath);
@@ -243,10 +244,9 @@ class RepoWikiSidebarProvider {
             <section class="panel">
                 <h1>REPO WIKI</h1>
                 ${renderReadyGapPanel(diagnosis, this.locale)}
-                <p class="muted">插件只读取 release manifest 的 <code>navigation_tree</code>，不回退扫描 run 目录或 <code>docs/</code>。</p>
-                <p class="muted">查找文件：<code>${escapeHtml(releaseManifestPath)}</code></p>
-                ${renderLlmPanel(llmInfo, this.locale)}
                 ${renderHostActions(diagnosis, this.locale)}
+                <p class="muted">发布 manifest：<code>${escapeHtml(releaseManifestPath)}</code></p>
+                ${renderLlmPanel(llmInfo, this.locale)}
             </section>
         `);
     }
@@ -303,19 +303,15 @@ function renderReadyGapPanel(diagnosis, locale) {
     if (diagnosis.kind === 'ready') {
         return '';
     }
-    const copy = (0, hostLoop_1.readyGapCopy)(diagnosis, locale);
+    const copy = (0, releaseStatus_1.readyGapCopy)(diagnosis, locale);
     const en = locale === 'en';
     const command = diagnosis.nextCommand
         ? `<p class="muted">${escapeHtml(en ? 'Next command' : '下一步命令')}：<code>${escapeHtml(diagnosis.nextAction === 'generate' ? getGenerateCommand() : diagnosis.nextCommand)}</code></p>`
-        : '';
-    const reason = diagnosis.failureReason
-        ? `<p class="job-fail">${escapeHtml(diagnosis.failureReason)}</p>`
         : '';
     return `<section class="gap-panel">
         <div class="run-panel-title">${escapeHtml(en ? 'READY status' : 'READY 状态')}</div>
         <p><strong>${escapeHtml(copy.title)}</strong></p>
         <p class="muted">${escapeHtml(copy.detail)}</p>
-        ${reason}
         ${command}
     </section>`;
 }
@@ -448,10 +444,10 @@ function renderLlmRow(label, value) {
     return `<div class="llm-row"><span class="llm-key">${escapeHtml(label)}</span> <span>${escapeHtml(value)}</span></div>`;
 }
 function renderReleaseProvenance(source, gitStatus) {
-    const releaseStatus = (0, hostLoop_1.pickReleaseReadyString)(source.manifest) ?? pickString(source.releaseMeta?.release_status) ?? 'unknown';
+    const releaseStatus = (0, releaseStatus_1.pickReleaseReadyString)(source.manifest) ?? pickString(source.releaseMeta?.release_status) ?? 'unknown';
     const releaseId = pickString(source.releaseMeta?.release_id) ?? pickString(source.manifest.release_id) ?? 'unknown';
     const sourceRun = pickString(source.releaseMeta?.source_run_id) ?? pickString(source.manifest.source_run_id) ?? pickString(source.manifest.run_id) ?? 'unknown';
-    const publishedAt = pickString(source.releaseMeta?.published_at) ?? pickString(source.manifest.published_at) ?? pickString(source.manifest.generated_at) ?? 'unknown';
+    const publishedAt = pickString(source.releaseMeta?.published_at) ?? pickString(source.manifest.published_at) ?? 'unknown';
     const baselineCommit = gitStatus.baselineCommit ?? source.targetGitCommit ?? source.wikiGitCommit;
     const targetCommit = baselineCommit ? shortCommit(baselineCommit) : 'unknown';
     const currentCommit = gitStatus.currentCommit ? shortCommit(gitStatus.currentCommit) : 'unknown';
@@ -482,20 +478,11 @@ function knowledgeRoot(source) {
 function renderManifestStatusPanel(source, gitStatus, locale, latestRun) {
     const en = locale === 'en';
     const manifest = source.manifest;
-    const stats = manifest.stats && typeof manifest.stats === 'object' && !Array.isArray(manifest.stats)
-        ? manifest.stats
-        : undefined;
-    const llm = stats?.llm && typeof stats.llm === 'object' && !Array.isArray(stats.llm)
-        ? stats.llm
-        : undefined;
+    const llm = asObject(asObject(manifest.stats)?.llm);
     const quality = source.qualityReport;
-    const qualitySummary = quality?.summary && typeof quality.summary === 'object' && !Array.isArray(quality.summary)
-        ? quality.summary
-        : undefined;
+    const qualitySummary = asObject(quality?.summary);
     const verify = pickString(asObject(manifest.strict_verify)?.grade) ?? 'unknown';
-    const coverage = pickMetricNumber(quality?.metrics && typeof quality.metrics === 'object' && !Array.isArray(quality.metrics)
-        ? quality.metrics.citation_coverage
-        : undefined);
+    const coverage = pickMetricNumber(asObject(quality?.metrics)?.citation_coverage);
     const warningCount = pickNumber(llm?.quality_warning_count) ?? pickNumber(qualitySummary?.warning_count)
         ?? (Array.isArray(quality?.warnings) ? quality.warnings.length : undefined)
         ?? (Array.isArray(manifest.warnings) ? manifest.warnings.length : undefined);
@@ -512,7 +499,7 @@ function renderManifestStatusPanel(source, gitStatus, locale, latestRun) {
     const pageCount = source.files.length;
     return `<div class="manifest-status">
         <div class="run-panel-title">${escapeHtml(en ? 'Release status' : '发布状态')}</div>
-        ${renderLlmRow(en ? 'Readiness' : '就绪状态', (0, hostLoop_1.pickReleaseReadyString)(manifest) ?? 'unknown')}
+        ${renderLlmRow(en ? 'Readiness' : '就绪状态', (0, releaseStatus_1.pickReleaseReadyString)(manifest) ?? 'unknown')}
         ${renderLlmRow(en ? 'Verify' : '验证', verify)}
         ${renderLlmRow(en ? 'Citation coverage' : '引用覆盖率', coverage === undefined ? 'unknown' : formatCoverage(coverage))}
         ${renderLlmRow(en ? 'Generation mode' : '生成模式', mode)}
@@ -848,7 +835,7 @@ function getGenerateCommand() {
             return trimmed;
         }
     }
-    return hostLoop_1.DEFAULT_GENERATE_COMMAND;
+    return releaseStatus_1.DEFAULT_GENERATE_COMMAND;
 }
 async function runUpdateWiki(secrets) {
     try {
@@ -889,7 +876,7 @@ function discoverManifestRuns(workspaceRoot) {
         if (!Array.isArray(navTree) || navTree.length === 0) {
             return [];
         }
-        const releaseStatus = (0, hostLoop_1.pickReleaseReadyString)(manifest);
+        const releaseStatus = (0, releaseStatus_1.pickReleaseReadyString)(manifest);
         if ((releaseStatus ?? '').toUpperCase() !== 'READY') {
             return [];
         }
@@ -899,9 +886,7 @@ function discoverManifestRuns(workspaceRoot) {
             ?? pickString(manifest.run_id)
             ?? 'release';
         const generatedAt = pickString(manifest.published_at) ?? pickString(manifest.generated_at);
-        const label = generatedAt
-            ? `Release · ${runId} · ${generatedAt}`
-            : `Release · ${runId} · ${new Date(stat.mtimeMs).toLocaleString()}`;
+        const label = generatedAt ? `Release · ${runId} · ${generatedAt}` : `Release · ${runId}`;
         return [{
                 key: 'repowiki/zh',
                 label,
@@ -927,7 +912,7 @@ function resolveSelectedRun(runs, preferredRunKey) {
 function loadWikiSourceFromRun(workspaceRoot, run, availableRuns) {
     try {
         const manifest = readReleaseSidecarObject(workspaceRoot, run.manifestDir, run.manifestPath);
-        if (!manifest || (0, hostLoop_1.pickReleaseReadyString)(manifest)?.toUpperCase() !== 'READY') {
+        if (!manifest || (0, releaseStatus_1.pickReleaseReadyString)(manifest)?.toUpperCase() !== 'READY') {
             return undefined;
         }
         const navigationTreeRaw = manifest.navigation_tree;
@@ -1174,6 +1159,10 @@ function loadPageRegistry(workspaceRoot, releaseRoot, filePath) {
     const root = readReleaseSidecarObject(workspaceRoot, releaseRoot, filePath);
     return parsePageRegistry(root?.pages);
 }
+function pageVerifyStatus(item) {
+    const value = pickString(item.verify_status ?? item.verifyStatus ?? item.quality_state)?.toUpperCase();
+    return value && ['PASS', 'WARN', 'FAIL'].includes(value) ? value : undefined;
+}
 function parsePageRegistry(pagesRaw) {
     if (!Array.isArray(pagesRaw)) {
         return undefined;
@@ -1194,10 +1183,9 @@ function parsePageRegistry(pagesRaw) {
             category: pickString(item.category),
             pageType: pickString(item.page_type) ?? pickString(item.pageType),
             generationMode: pickString(item.generation_mode) ?? pickString(item.generationMode),
-            qualityState: pickString(item.quality_state) ?? pickString(item.qualityState),
             citationCount: pickNumber(item.citation_count) ?? pickNumber(item.citationCount),
             citationCoverage: pickMetricNumber(item.citation_coverage ?? item.citationCoverage),
-            verifyStatus: pickString(item.verify_status ?? item.verifyStatus),
+            verifyStatus: pageVerifyStatus(item),
             generatedAt: pickString(item.generated_at ?? item.generatedAt),
             commit: pickString(item.wiki_git_commit ?? item.target_git_commit ?? item.commit),
         };
@@ -1345,7 +1333,7 @@ function getGitStatus(workspaceRoot, source) {
     const dirty = runGit(workspaceRoot, ['status', '--porcelain', '--untracked-files=normal', '--', '.', ':(exclude).repo-agent-eval', ':(exclude).repo-wiki']);
     if (currentCommit.startsWith(baselineCommit) || baselineCommit.startsWith(currentCommit)) {
         if (dirty) {
-            return { currentCommit, wikiCommit, baselineCommit, freshness: 'stale', isStale: true,
+            return { currentCommit, wikiCommit, baselineCommit, freshness: 'stale', isStale: true, dirty: true,
                 message: '代码工作区有未提交变更，Wiki 对应最近一次提交。' };
         }
         return {
@@ -1367,6 +1355,7 @@ function getGitStatus(workspaceRoot, source) {
         changedFiles: changedFilePaths?.length,
         changedFilePaths,
         impactedPages,
+        dirty: Boolean(dirty),
         freshness: 'stale',
         isStale: true,
         message: `代码已更新。当前 Wiki 基于 commit ${shortCommit(baselineCommit)}，最新版本为 ${shortCommit(currentCommit)}${changedFilePaths !== undefined ? `（共 ${changedFilePaths.length} 个文件变更）` : ''}。是否更新 Wiki?`,
@@ -1445,7 +1434,7 @@ async function openSourceCitation(citation) {
     }
     const resolved = resolveWorkspaceSourcePath(workspaceRoot, parsed.sourcePath);
     if (!resolved) {
-        vscode.window.showWarningMessage('Rejected source citation outside the workspace.');
+        vscode.window.showWarningMessage('Source citation is missing or outside the workspace.');
         return;
     }
     try {
@@ -1464,9 +1453,6 @@ async function openSourceCitation(citation) {
         const endCharacter = document.lineAt(active).range.end.character;
         const selection = new vscode.Selection(anchor, startCharacter, active, endCharacter);
         await vscode.commands.executeCommand('vscode.open', uri, { preview: true, selection });
-        const editor = await vscode.window.showTextDocument(document, { preview: true, selection });
-        editor.selection = selection;
-        editor.revealRange(selection, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
     }
     catch (error) {
         vscode.window.showWarningMessage(`Could not open source citation: ${error instanceof Error ? error.message : String(error)}`);
@@ -1530,11 +1516,43 @@ function resolveWorkspaceSourcePath(workspaceRoot, sourcePath) {
     try {
         const realWorkspace = fs.realpathSync(workspaceRoot);
         const realSource = fs.realpathSync(absolutePath);
-        return isPathInside(realSource, realWorkspace) ? realSource : undefined;
+        return isPathInside(realSource, realWorkspace) && fs.statSync(realSource).isFile() ? realSource : undefined;
     }
     catch {
         return undefined;
     }
+}
+function extendMarkdownIt(md) {
+    const render = md.renderer.render.bind(md.renderer);
+    md.renderer.render = (tokens, options, env) => render(tokens, options, env) + renderPreviewCitations(env?.currentDocument);
+    return md;
+}
+function renderPreviewCitations(uri) {
+    const root = getWorkspaceRoot();
+    if (!root || uri?.scheme !== 'file' || !isPathInside(uri.fsPath, path.join(root, RELEASE_RELATIVE_ROOT, RELEASE_CONTENT_DIR))) {
+        return '';
+    }
+    const source = discoverWikiSource(root);
+    const file = source?.files.find(item => item.absolutePath === uri.fsPath);
+    if (!source || !file) {
+        return '';
+    }
+    const links = [];
+    for (const span of source.evidenceIndex?.spans ?? []) {
+        if (!span.sourcePath || span.pageRelativePath !== file.relativePath) {
+            continue;
+        }
+        const target = resolveWorkspaceSourcePath(root, span.sourcePath);
+        const label = escapeHtml(span.sourcePath + (span.startLine ? ' L' + formatLineRange(span.startLine, span.endLine) : ''));
+        if (!target) {
+            links.push('<li>' + label + '（引用失效）</li>');
+            continue;
+        }
+        const relative = path.relative(path.dirname(uri.fsPath), target).split(path.sep).map(encodeURIComponent).join('/');
+        const href = escapeHtml(relative + (span.startLine ? '#L' + span.startLine : ''));
+        links.push(`<li><a href="${href}" data-href="${href}">${label}</a></li>`);
+    }
+    return links.length ? '<section><h2>源码引用</h2><ul>' + links.join('') + '</ul></section>' : '';
 }
 function openMarkdownPreview(absolutePath) {
     if (!fs.existsSync(absolutePath)) {
@@ -1587,13 +1605,13 @@ function renderNavigationTree(source, git) {
             const page = registry.get(file.relativePath);
             const commit = page?.commit ?? git.baselineCommit;
             const freshness = page?.commit && git.currentCommit
-                ? (git.currentCommit.startsWith(page.commit) ? 'fresh' : 'stale') : git.freshness;
+                ? (!git.dirty && git.currentCommit.startsWith(page.commit) ? 'fresh' : 'stale') : git.freshness;
             const unknown = '未知';
             const mode = page?.generationMode?.toLowerCase();
             const badges = [
                 freshness, '验证 ' + (page?.verifyStatus ?? unknown),
                 '引用覆盖 ' + (page?.citationCoverage !== undefined ? formatCoverage(page.citationCoverage) : unknown),
-                '生成模式 ' + (mode && ['llm', 'rule', 'rule-first', 'fallback'].includes(mode) ? mode : unknown),
+                '生成模式 ' + (mode && ['llm', 'rule', 'rule-first', 'fallback', 'mock'].includes(mode) ? mode : unknown),
                 '生成时间 ' + (page?.generatedAt ?? pickString(source.manifest.generated_at) ?? unknown),
                 'commit ' + (commit ? shortCommit(commit) : unknown),
             ];
@@ -1812,9 +1830,6 @@ function baseHtml(body) {
             color: var(--muted);
             font-size: 10px;
             margin-top: 2px;
-        }
-        .page-badges.unknown {
-            opacity: 0.75;
         }
         .node:hover {
             background: var(--vscode-list-hoverBackground);

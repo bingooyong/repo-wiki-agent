@@ -9,7 +9,7 @@ A VS Code extension for browsing repo-wiki READY wiki outputs from a dedicated A
 3. **生成并发布 Wiki**：在目标仓库执行 `uv run repo-wiki init`、`index`、`generate --profile qoder-like --output .repo-agent-eval`。候选 run 产出在 `.repo-agent-eval/runs/<run>/repowiki/zh/**`；通过门禁后发布到 `.repo-agent-eval/repowiki/zh/content` 与 `.repo-agent-eval/repowiki/zh/meta`。
 4. **安装本插件**：VSIX「Install from VSIX」，或在本目录 `npm run compile` + `vsce package`。
 5. **浏览**：用编辑器打开该目标仓库 → 活动栏 **Repo Wiki** → 侧栏点文档打开 Markdown 预览。
-6. **更新 Wiki**：侧栏「更新 Wiki」或命令 `Repo Wiki: Update Wiki`，默认终端命令为 `uv run repo-wiki generate --profile qoder-like --output .repo-agent-eval`（可在设置 `repoWikiBrowser.generateCommand` 修改）。
+6. **更新 Wiki**：侧栏「更新 Wiki」或命令 `Repo Wiki: Update Wiki`，默认终端命令为 `uv run repo-wiki generate --profile qoder-like`（可在设置 `repoWikiBrowser.generateCommand` 修改）。
 
 **完整步骤与说明（中英）**：[docs/operations/installation-and-vscode-extension.md](../../docs/operations/installation-and-vscode-extension.md) 开头的「中文：安装、生成 Wiki、安装插件与更新」一节。
 
@@ -27,17 +27,21 @@ A VS Code extension for browsing repo-wiki READY wiki outputs from a dedicated A
   for the default tree.
 - **READY gate**: manifests must advertise release readiness in a form consistent with Python (e.g.
   `release_status`, `readiness_state`, plain `readiness` string, or nested `readiness.readiness_state`) and MUST be `READY`;
-  otherwise the UI shows NO_RELEASE / generation guidance rather than silently using a stale run.
-- **`navigation_tree`**: required for browsing; empty or missing tree is treated as no release.
+  otherwise the sidebar shows the release state and the next CLI action.
+- **`navigation_tree`**: required for browsing; an empty tree or unreadable pages prompt regeneration.
 - **Diagnostic / tooling path**: to inspect an arbitrary on-disk manifest (e.g. a run directory), use
   `create_viewer_for_directory(root_dir, manifest_path=...)` in Python or point your own tooling at that manifest;
   this is **not** the extension default.
+- **Release diagnostics** read the latest candidate manifest and strict report to distinguish missing generation, unverified or failed runs, and verified candidates awaiting publication. The release panel shows its commits, workspace drift, page and warning counts, LLM provider/model, and latest run.
+- **Page badges** show freshness, verification, citation coverage, generation mode, generation time and commit. Missing metadata appears as unknown. Expand a page’s source citations to select the referenced lines in the editor. Its Markdown preview also links to available source files and flags missing ones.
+- **Knowledge cards** appear alongside the long-form tree when the READY manifest declares the published `../knowledge/zh/_index.yaml` index. Select a module card to preview it.
 - **Git Drift Prompt**: Compares current git commit with manifest `wiki_git_commit` / `target_git_commit` and prompts when wiki is stale.
 - **Commands**:
   - `Repo Wiki: Open Wiki Viewer` - Opens the wiki overview
+  - `Repo Wiki: Browse Knowledge Cards` - Opens the published card picker
   - `Repo Wiki: Refresh Wiki Tree` - Refreshes the navigation tree
-  - `Repo Wiki: Run Verification (--ci)` - Runs `repo-wiki verify --ci`
-  - `Repo Wiki: Update Wiki` - Runs the configured generate/regenerate command with short-lived LLM environment injection (default: `uv run repo-wiki generate --profile qoder-like --output .repo-agent-eval`; see **CLI environment** below)
+  - `Repo Wiki: Run Verification (--ci)` - Runs `repo-wiki verify --profile qoder-like --ci --output .repo-agent-eval`
+  - `Repo Wiki: Update Wiki` - Runs the configured generate/regenerate command with short-lived LLM environment injection (default: `uv run repo-wiki generate --profile qoder-like`; see **CLI environment** below)
   - `Repo Wiki: Release Publish READY` - Publishes a verified candidate to `.repo-agent-eval/repowiki/zh`.
   - `Repo Wiki: Sync Wiki` - Runs `repo-wiki sync`
   - `Repo Wiki: Configure LLM Settings` - Sets the source strategy plus optional provider/model/base URL/API key environment variable name in VS Code settings
@@ -73,12 +77,12 @@ A VS Code extension for browsing repo-wiki READY wiki outputs from a dedicated A
    code extensions/repo-wiki-browser
   ```
 2. Press `F5` to launch the Extension Development Host
-3. The extension will be activated when you open a workspace containing a READY `.repo-agent-eval` release
+3. Open the Repo Wiki view to activate the extension and inspect the release state.
 
 ## Requirements
 
 - VS Code 1.75.0 or higher
-- A workspace with a READY repo-wiki release manifest at `.repo-agent-eval/repowiki/zh/manifest.json`
+- A workspace folder for diagnostics. Browsing requires a READY repo-wiki release at `.repo-agent-eval/repowiki/zh/manifest.json`.
 
 ## LLM configuration
 
@@ -176,11 +180,9 @@ The extension integrates with:
 - **PATH / CLI**: The extension process does not run `uv` itself; only the integrated terminal does. There is no guaranteed preflight check (extension host PATH often differs from the terminal).
 - Git drift detection depends on manifest `wiki_git_commit` / `target_git_commit` and local git history availability.
 - The language selector is currently UI state only; content localization depends on generated wiki files.
-- If no READY release manifest with `navigation_tree` is found at `.repo-agent-eval/repowiki/zh/manifest.json`, the sidebar only shows generation guidance.
-- A `run` is a process artifact, `strict verify` decides whether it is a publishable candidate, and `release` is the READY browsing surface. The plugin reads only the published manifest and sidecars.
+- A `run` is a process artifact, `strict verify` decides whether it is a publishable candidate, and `release` is the READY browsing surface. The plugin opens content from the published manifest and its release tree.
 - Mermaid blocks are rendered by VS Code Markdown preview from published release content files (`repowiki/zh/content/**`).
 
 ## Future Enhancements
 
-- Extension host tests
 - Offline Mermaid asset bundling for custom viewer mode

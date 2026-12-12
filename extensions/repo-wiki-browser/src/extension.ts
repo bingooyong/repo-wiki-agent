@@ -12,7 +12,7 @@ import {
     pickReleaseReadyString,
     readyGapCopy,
     type ReadyGapDiagnosis,
-} from './hostLoop';
+} from './releaseStatus';
 const SECRET_LLM_API_KEY = 'repoWikiBrowser.llm.apiKey';
 const DEFAULT_LLM_API_KEY_ENV = 'REPO_WIKI_LLM_API_KEY';
 const DEFAULT_LLM_SOURCE: LlmSource = 'extension';
@@ -88,7 +88,6 @@ interface PageRegistryEntry {
     category?: string;
     pageType?: string;
     generationMode?: string;
-    qualityState?: string;
     citationCount?: number;
     verifyStatus?: string;
     citationCoverage?: number;
@@ -129,6 +128,7 @@ interface GitStatus {
     impactedPages?: RelatedWikiPage[];
     freshness: FreshnessState;
     isStale: boolean;
+    dirty?: boolean;
     message: string;
 }
 
@@ -182,6 +182,7 @@ export function activate(context: vscode.ExtensionContext) {
             }
         })
     );
+    return { extendMarkdownIt };
 }
 
 export function deactivate() {}
@@ -374,10 +375,9 @@ class RepoWikiSidebarProvider implements vscode.WebviewViewProvider {
             <section class="panel">
                 <h1>REPO WIKI</h1>
                 ${renderReadyGapPanel(diagnosis, this.locale)}
-                <p class="muted">插件只读取 release manifest 的 <code>navigation_tree</code>，不回退扫描 run 目录或 <code>docs/</code>。</p>
-                <p class="muted">查找文件：<code>${escapeHtml(releaseManifestPath)}</code></p>
-                ${renderLlmPanel(llmInfo, this.locale)}
                 ${renderHostActions(diagnosis, this.locale)}
+                <p class="muted">发布 manifest：<code>${escapeHtml(releaseManifestPath)}</code></p>
+                ${renderLlmPanel(llmInfo, this.locale)}
             </section>
         `);
     }
@@ -444,14 +444,10 @@ function renderReadyGapPanel(diagnosis: ReadyGapDiagnosis, locale: string): stri
     const command = diagnosis.nextCommand
         ? `<p class="muted">${escapeHtml(en ? 'Next command' : '下一步命令')}：<code>${escapeHtml(diagnosis.nextAction === 'generate' ? getGenerateCommand() : diagnosis.nextCommand)}</code></p>`
         : '';
-    const reason = diagnosis.failureReason
-        ? `<p class="job-fail">${escapeHtml(diagnosis.failureReason)}</p>`
-        : '';
     return `<section class="gap-panel">
         <div class="run-panel-title">${escapeHtml(en ? 'READY status' : 'READY 状态')}</div>
         <p><strong>${escapeHtml(copy.title)}</strong></p>
         <p class="muted">${escapeHtml(copy.detail)}</p>
-        ${reason}
         ${command}
     </section>`;
 }
@@ -594,7 +590,7 @@ function renderReleaseProvenance(source: WikiSource, gitStatus: GitStatus): stri
     const releaseStatus = pickReleaseReadyString(source.manifest) ?? pickString(source.releaseMeta?.release_status) ?? 'unknown';
     const releaseId = pickString(source.releaseMeta?.release_id) ?? pickString(source.manifest.release_id) ?? 'unknown';
     const sourceRun = pickString(source.releaseMeta?.source_run_id) ?? pickString(source.manifest.source_run_id) ?? pickString(source.manifest.run_id) ?? 'unknown';
-    const publishedAt = pickString(source.releaseMeta?.published_at) ?? pickString(source.manifest.published_at) ?? pickString(source.manifest.generated_at) ?? 'unknown';
+    const publishedAt = pickString(source.releaseMeta?.published_at) ?? pickString(source.manifest.published_at) ?? 'unknown';
     const baselineCommit = gitStatus.baselineCommit ?? source.targetGitCommit ?? source.wikiGitCommit;
     const targetCommit = baselineCommit ? shortCommit(baselineCommit) : 'unknown';
     const currentCommit = gitStatus.currentCommit ? shortCommit(gitStatus.currentCommit) : 'unknown';
@@ -622,20 +618,11 @@ function knowledgeRoot(source: WikiSource): string | undefined {
 function renderManifestStatusPanel(source: WikiSource, gitStatus: GitStatus, locale: string, latestRun?: string): string {
     const en = locale === 'en';
     const manifest = source.manifest;
-    const stats = manifest.stats && typeof manifest.stats === 'object' && !Array.isArray(manifest.stats)
-        ? manifest.stats as Record<string, unknown>
-        : undefined;
-    const llm = stats?.llm && typeof stats.llm === 'object' && !Array.isArray(stats.llm)
-        ? stats.llm as Record<string, unknown>
-        : undefined;
+    const llm = asObject(asObject(manifest.stats)?.llm);
     const quality = source.qualityReport;
-    const qualitySummary = quality?.summary && typeof quality.summary === 'object' && !Array.isArray(quality.summary)
-        ? quality.summary as Record<string, unknown>
-        : undefined;
+    const qualitySummary = asObject(quality?.summary);
     const verify = pickString(asObject(manifest.strict_verify)?.grade) ?? 'unknown';
-    const coverage = pickMetricNumber(quality?.metrics && typeof quality.metrics === 'object' && !Array.isArray(quality.metrics)
-        ? (quality.metrics as Record<string, unknown>).citation_coverage
-        : undefined);
+    const coverage = pickMetricNumber(asObject(quality?.metrics)?.citation_coverage);
     const warningCount = pickNumber(llm?.quality_warning_count) ?? pickNumber(qualitySummary?.warning_count)
         ?? (Array.isArray(quality?.warnings) ? quality.warnings.length : undefined)
         ?? (Array.isArray(manifest.warnings) ? manifest.warnings.length : undefined);
@@ -1077,9 +1064,7 @@ function discoverManifestRuns(workspaceRoot: string): ManifestRunSummary[] {
             ?? pickString(manifest.run_id)
             ?? 'release';
         const generatedAt = pickString(manifest.published_at) ?? pickString(manifest.generated_at);
-        const label = generatedAt
-            ? `Release · ${runId} · ${generatedAt}`
-            : `Release · ${runId} · ${new Date(stat.mtimeMs).toLocaleString()}`;
+        const label = generatedAt ? `Release · ${runId} · ${generatedAt}` : `Release · ${runId}`;
         return [{
             key: 'repowiki/zh',
             label,
@@ -1375,6 +1360,11 @@ function loadPageRegistry(workspaceRoot: string, releaseRoot: string, filePath: 
     return parsePageRegistry(root?.pages);
 }
 
+function pageVerifyStatus(item: Record<string, unknown>): string | undefined {
+    const value = pickString(item.verify_status ?? item.verifyStatus ?? item.quality_state)?.toUpperCase();
+    return value && ['PASS', 'WARN', 'FAIL'].includes(value) ? value : undefined;
+}
+
 function parsePageRegistry(pagesRaw: unknown): PageRegistry | undefined {
     if (!Array.isArray(pagesRaw)) {
         return undefined;
@@ -1395,10 +1385,9 @@ function parsePageRegistry(pagesRaw: unknown): PageRegistry | undefined {
                 category: pickString(item.category),
                 pageType: pickString(item.page_type) ?? pickString(item.pageType),
                 generationMode: pickString(item.generation_mode) ?? pickString(item.generationMode),
-                qualityState: pickString(item.quality_state) ?? pickString(item.qualityState),
                 citationCount: pickNumber(item.citation_count) ?? pickNumber(item.citationCount),
                 citationCoverage: pickMetricNumber(item.citation_coverage ?? item.citationCoverage),
-                verifyStatus: pickString(item.verify_status ?? item.verifyStatus),
+                verifyStatus: pageVerifyStatus(item),
                 generatedAt: pickString(item.generated_at ?? item.generatedAt),
                 commit: pickString(item.wiki_git_commit ?? item.target_git_commit ?? item.commit),
             };
@@ -1555,7 +1544,7 @@ function getGitStatus(workspaceRoot: string, source: WikiSource): GitStatus {
     const dirty = runGit(workspaceRoot, ['status', '--porcelain', '--untracked-files=normal', '--', '.', ':(exclude).repo-agent-eval', ':(exclude).repo-wiki']);
     if (currentCommit.startsWith(baselineCommit) || baselineCommit.startsWith(currentCommit)) {
         if (dirty) {
-            return { currentCommit, wikiCommit, baselineCommit, freshness: 'stale', isStale: true,
+            return { currentCommit, wikiCommit, baselineCommit, freshness: 'stale', isStale: true, dirty: true,
                 message: '代码工作区有未提交变更，Wiki 对应最近一次提交。' };
         }
         return {
@@ -1578,6 +1567,7 @@ function getGitStatus(workspaceRoot: string, source: WikiSource): GitStatus {
         changedFiles: changedFilePaths?.length,
         changedFilePaths,
         impactedPages,
+        dirty: Boolean(dirty),
         freshness: 'stale',
         isStale: true,
         message: `代码已更新。当前 Wiki 基于 commit ${shortCommit(baselineCommit)}，最新版本为 ${shortCommit(currentCommit)}${changedFilePaths !== undefined ? `（共 ${changedFilePaths.length} 个文件变更）` : ''}。是否更新 Wiki?`,
@@ -1669,7 +1659,7 @@ async function openSourceCitation(citation: unknown): Promise<void> {
     }
     const resolved = resolveWorkspaceSourcePath(workspaceRoot, parsed.sourcePath);
     if (!resolved) {
-        vscode.window.showWarningMessage('Rejected source citation outside the workspace.');
+        vscode.window.showWarningMessage('Source citation is missing or outside the workspace.');
         return;
     }
     try {
@@ -1688,9 +1678,6 @@ async function openSourceCitation(citation: unknown): Promise<void> {
         const endCharacter = document.lineAt(active).range.end.character;
         const selection = new vscode.Selection(anchor, startCharacter, active, endCharacter);
         await vscode.commands.executeCommand('vscode.open', uri, {preview: true, selection});
-        const editor = await vscode.window.showTextDocument(document, {preview: true, selection});
-        editor.selection = selection;
-        editor.revealRange(selection, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
     } catch (error) {
         vscode.window.showWarningMessage(`Could not open source citation: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -1759,10 +1746,48 @@ function resolveWorkspaceSourcePath(workspaceRoot: string, sourcePath: string): 
     try {
         const realWorkspace = fs.realpathSync(workspaceRoot);
         const realSource = fs.realpathSync(absolutePath);
-        return isPathInside(realSource, realWorkspace) ? realSource : undefined;
+        return isPathInside(realSource, realWorkspace) && fs.statSync(realSource).isFile() ? realSource : undefined;
     } catch {
         return undefined;
     }
+}
+
+// VS Code supplies the document URI at render time, after tokenization.
+interface MarkdownEngine {
+    renderer: {
+        render(tokens: unknown[], options: unknown, env?: {currentDocument?: vscode.Uri}): string;
+    };
+}
+
+function extendMarkdownIt(md: MarkdownEngine): MarkdownEngine {
+    const render = md.renderer.render.bind(md.renderer);
+    md.renderer.render = (tokens, options, env) =>
+        render(tokens, options, env) + renderPreviewCitations(env?.currentDocument);
+    return md;
+}
+
+function renderPreviewCitations(uri?: vscode.Uri): string {
+    const root = getWorkspaceRoot();
+    if (!root || uri?.scheme !== 'file' || !isPathInside(uri.fsPath, path.join(root, RELEASE_RELATIVE_ROOT, RELEASE_CONTENT_DIR))) {
+        return '';
+    }
+    const source = discoverWikiSource(root);
+    const file = source?.files.find(item => item.absolutePath === uri.fsPath);
+    if (!source || !file) { return ''; }
+    const links: string[] = [];
+    for (const span of source.evidenceIndex?.spans ?? []) {
+        if (!span.sourcePath || span.pageRelativePath !== file.relativePath) { continue; }
+        const target = resolveWorkspaceSourcePath(root, span.sourcePath);
+        const label = escapeHtml(span.sourcePath + (span.startLine ? ' L' + formatLineRange(span.startLine, span.endLine) : ''));
+        if (!target) {
+            links.push('<li>' + label + '（引用失效）</li>');
+            continue;
+        }
+        const relative = path.relative(path.dirname(uri.fsPath), target).split(path.sep).map(encodeURIComponent).join('/');
+        const href = escapeHtml(relative + (span.startLine ? '#L' + span.startLine : ''));
+        links.push(`<li><a href="${href}" data-href="${href}">${label}</a></li>`);
+    }
+    return links.length ? '<section><h2>源码引用</h2><ul>' + links.join('') + '</ul></section>' : '';
 }
 
 function openMarkdownPreview(absolutePath: string): void {
@@ -1813,13 +1838,13 @@ function renderNavigationTree(source: WikiSource, git: GitStatus): string {
             const page = registry.get(file.relativePath);
             const commit = page?.commit ?? git.baselineCommit;
             const freshness = page?.commit && git.currentCommit
-                ? (git.currentCommit.startsWith(page.commit) ? 'fresh' : 'stale') : git.freshness;
+                ? (!git.dirty && git.currentCommit.startsWith(page.commit) ? 'fresh' : 'stale') : git.freshness;
             const unknown = '未知';
             const mode = page?.generationMode?.toLowerCase();
             const badges = [
                 freshness, '验证 ' + (page?.verifyStatus ?? unknown),
                 '引用覆盖 ' + (page?.citationCoverage !== undefined ? formatCoverage(page.citationCoverage) : unknown),
-                '生成模式 ' + (mode && ['llm', 'rule', 'rule-first', 'fallback'].includes(mode) ? mode : unknown),
+                '生成模式 ' + (mode && ['llm', 'rule', 'rule-first', 'fallback', 'mock'].includes(mode) ? mode : unknown),
                 '生成时间 ' + (page?.generatedAt ?? pickString(source.manifest.generated_at) ?? unknown),
                 'commit ' + (commit ? shortCommit(commit) : unknown),
             ];
@@ -2041,9 +2066,6 @@ function baseHtml(body: string): string {
             color: var(--muted);
             font-size: 10px;
             margin-top: 2px;
-        }
-        .page-badges.unknown {
-            opacity: 0.75;
         }
         .node:hover {
             background: var(--vscode-list-hoverBackground);

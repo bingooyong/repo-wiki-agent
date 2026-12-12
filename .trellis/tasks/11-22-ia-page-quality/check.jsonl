@@ -1,2 +1,4 @@
 {"file": ".trellis/tasks/11-22-ia-page-quality/research/ia-page-contracts.md", "reason": "IA 覆盖、prose/Mermaid 与占位符/链接检查验收"}
 {"file": "docs/handoffs/repo-wiki-2026-12-06-composer-closeout-handoff.md", "reason": "363 项离线定向测试、R3 历史证据与临时候选缺失的恢复入口"}
+{"file": "tests/test_ia_page_quality.py", "reason": "验证旧计划、根目录、输出顺序、阅读路径、图文门禁和体量"}
+{"file": "docs/eval/2026-12-04-ia-page-quality.md", "reason": "两个仓库的离线运行、快照复测与真实验收边界"}

@@ -32,7 +32,7 @@ test('sidebar follows the CLI lifecycle and opens only the published long-form a
     Module._load = function (id, ...args) {return id === 'vscode' ? vscode : load.call(this, id, ...args);};
     let ext;
     try { ext = require('../out/extension'); } finally { Module._load = load; }
-    ext.activate({subscriptions: [], secrets: {get: async () => undefined}});
+    const api = ext.activate({subscriptions: [], secrets: {get: async () => undefined}});
     sidebar.resolveWebviewView(view);
     async function check(text, action) {
         await sidebar.refresh();
@@ -73,6 +73,13 @@ test('sidebar follows the CLI lifecycle and opens only the published long-form a
     assert.equal(opened.at(-1)[1].fsPath, card);
     commands.get('repoWikiBrowser.openPage')('one.md');
     assert.equal(opened.at(-1)[1].fsPath, path.join(release, 'content/one.md'));
+    write(path.join(root, 'app.py'), 'one\ntwo\nthree\n');
+    const md = api.extendMarkdownIt({renderer: {render: () => '<h1>Wiki page</h1>'}});
+    const preview = {currentDocument: {scheme: 'file', fsPath: path.join(release, 'content/one.md')}};
+    assert.equal(md.renderer.render([], {}, {}), '<h1>Wiki page</h1>');
+    assert.ok(md.renderer.render([], {}, preview).includes('data-href="../../../../app.py#L2"'));
+    fs.unlinkSync(path.join(root, 'app.py'));
+    assert.ok(md.renderer.render([], {}, preview).includes('引用失效'));
     delete manifest.metadata;
     delete manifest.page_registry;
     write(manifestFile, manifest);
