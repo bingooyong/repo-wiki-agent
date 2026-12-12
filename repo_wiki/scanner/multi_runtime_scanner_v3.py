@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import time
+import tomllib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -514,6 +515,7 @@ class MultiRuntimeSourceScannerV3:
         current_paths: set[str] = set()
         current_hashes: dict[str, str] = {}
         python_files: list[tuple[str, str]] = []
+        runtime_entrypoints: list[dict[str, str]] = []
 
         for batch in self._legacy.iter_file_batches(batch_size=batch_size):
             batches_processed += 1
@@ -527,6 +529,18 @@ class MultiRuntimeSourceScannerV3:
                 current_hashes[rel_s] = digest
                 if rel.suffix.lower() == ".py" and is_product_source_path(rel_s):
                     python_files.append((rel_s, text))
+                if rel_s == "pyproject.toml":
+                    try:
+                        project = tomllib.loads(text).get("project", {})
+                    except tomllib.TOMLDecodeError:
+                        project = {}
+                    scripts = project.get("scripts", {}) if isinstance(project, dict) else {}
+                    if isinstance(scripts, dict):
+                        runtime_entrypoints.extend(
+                            {"command": name, "entrypoint": target, "evidence_path": rel_s}
+                            for name, target in sorted(scripts.items())
+                            if isinstance(target, str) and ":" in target
+                        )
 
                 if incremental and hashes.get(rel_s) == digest and rel_s in cached_records:
                     record_dict = cached_records[rel_s]
@@ -591,6 +605,15 @@ class MultiRuntimeSourceScannerV3:
             _merge_lists(frontend_callers, rec.get("frontend_callers", []))
             _merge_lists(deployment_assets, rec.get("deployment", []))
             _merge_lists(tests, rec.get("tests", []))
+        python_apps = {
+            path for path, text in python_files if re.search(r"\b(?:FastAPI|Flask)\s*\(", text)
+        }
+        for service in services:
+            path = service.get("evidence_path")
+            if isinstance(path, str) and (
+                path in python_apps or service.get("kind") in {"nodejs_express", "go_main"}
+            ):
+                _merge_lists(runtime_entrypoints, [{"entrypoint": path, "evidence_path": path}])
 
         new_state = {
             "version": 1,
@@ -622,6 +645,7 @@ class MultiRuntimeSourceScannerV3:
             },
             "services": services,
             "api_surfaces": api_surfaces,
+            "runtime_entrypoints": runtime_entrypoints,
             "data_models": data_models,
             # Always emit this category, including when a repository has no runtime
             # entrypoint.  Release verification can then distinguish a truthful
