@@ -377,6 +377,7 @@ def _specificity(text: str) -> float:
 
 
 _PLAUSIBLE_REL_PATH = re.compile(r"^[A-Za-z0-9_./\\-]+$")
+_EXTERNAL_URL = re.compile(r"https?://[^\s<>\]`\"|)]+", re.IGNORECASE)
 _MARKDOWN_LINK_TARGET_RE = re.compile(r"(?<!!)\[[^\]\n]*\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 _VERSIONED_SCHEMA_REFERENCE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*/v?\d+(?:\.\d+)+$")
 
@@ -493,7 +494,7 @@ def _without_fenced_code(text: str) -> str:
 def _extract_claims(text: str) -> tuple[set[str], set[str]]:
     service_like: set[str] = set()
     path_like: set[str] = set()
-    text = _without_fenced_code(text)
+    text = _EXTERNAL_URL.sub(" ", _without_fenced_code(text))
     for m in re.findall(r"`([^`]+)`", text):
         if _is_file_reference(m):
             path_like.add(m)
