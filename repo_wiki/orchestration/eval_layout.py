@@ -13,6 +13,7 @@ It MUST NOT overlap with baseline directories like `.repo-wiki`, `docs/`, or `ai
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -162,6 +163,14 @@ def get_eval_profile(name: str) -> EvalOutputProfile:
     return EVAL_PROFILES.get(name, EVAL_PROFILES["default"])
 
 
+def override_eval_profile_root(profile: EvalOutputProfile, output: str) -> EvalOutputProfile:
+    """Keep the CLI output root separate from the qoder-like runs directory."""
+    root = Path(output)
+    if profile.name == "qoder-like" and root.name != "runs":
+        root /= "runs"
+    return EvalOutputProfile.model_validate({**profile.model_dump(), "root": str(root)})
+
+
 def register_eval_profile(profile: EvalOutputProfile) -> None:
     """Register or update an eval profile."""
     EVAL_PROFILES[profile.name] = profile
@@ -289,6 +298,15 @@ class EvalManifest(BaseModel):
 
     stats: dict[str, Any] = Field(default_factory=dict, description="Statistics about the eval run")
 
+    quality_summary: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "Per-run hallucination-risk summary (low_confidence/uncertainty/rejected pages, "
+            "invalid citation targets, HARD citation codes, derived hallucination_risk level). "
+            "Empty for legacy runs; the publisher treats an absent summary as unknown."
+        ),
+    )
+
     metadata: dict[str, Any] = Field(default_factory=dict, description="Additional metadata")
 
 
@@ -323,6 +341,62 @@ def guess_content_type(path: Path) -> str:
     return type_map.get(suffix, "application/octet-stream")
 
 
+def _llm_readiness_reasons(
+    stats: dict[str, Any] | None,
+    page_registry: list[dict[str, Any]] | None,
+    min_llm_success_ratio: float,
+) -> list[str]:
+    """Deterministic NOT_READY reasons from how the run's pages were actually produced.
+
+    A run whose pages are all rule/fallback prose (or whose provider circuit-broke, or
+    which used the mock LLM) must never be published as READY. Runs without LLM compose
+    stats (e.g. the rule-first ``default`` profile) are not gated here.
+    """
+    llm_stats = (stats or {}).get("llm")
+    if not isinstance(llm_stats, dict) or not llm_stats:
+        return []
+
+    reasons: list[str] = []
+    ratio = _resolve_llm_success_ratio(llm_stats, page_registry)
+
+    if llm_stats.get("mode") == "mock":
+        reasons.append("MOCK_LLM_RUN")
+    if llm_stats.get("provider_disabled_after_failures"):
+        reasons.append("LLM_PROVIDER_DISABLED")
+    if ratio is not None and ratio < min_llm_success_ratio:
+        reasons.append("FALLBACK_ONLY_RUN" if ratio <= 0 else "LLM_SUCCESS_RATIO_BELOW_MIN")
+    return reasons
+
+
+def _resolve_llm_success_ratio(
+    llm_stats: dict[str, Any],
+    page_registry: list[dict[str, Any]] | None,
+) -> float | None:
+    """Share of pages composed by a real LLM, or None when the run reports no evidence.
+
+    Priority: explicit composer ratio → per-page ``generation_mode`` → composed vs
+    fallback page counts. Returning None (instead of 0.0) keeps manifests that carry
+    no generation evidence at all from being falsely branded FALLBACK_ONLY_RUN.
+    """
+    ratio = llm_stats.get("llm_success_ratio")
+    if isinstance(ratio, (int, float)):
+        return float(ratio)
+
+    modes = [
+        str(entry.get("generation_mode") or "")
+        for entry in (page_registry or [])
+        if isinstance(entry, dict) and entry.get("generation_mode")
+    ]
+    if modes:
+        return sum(1 for mode in modes if mode == "llm") / len(modes)
+
+    composed = llm_stats.get("composed_page_count")
+    fallback = llm_stats.get("fallback_page_count")
+    if isinstance(composed, int) and composed > 0 and isinstance(fallback, int):
+        return max(0.0, (composed - fallback) / composed)
+    return None
+
+
 def generate_manifest(
     run_id: str,
     profile: EvalOutputProfile,
@@ -342,6 +416,8 @@ def generate_manifest(
     wiki_revision_source: str = "git",
     content_root: str | None = None,
     runtime_root: str | None = None,
+    min_llm_success_ratio: float = 0.5,
+    quality_summary: dict[str, Any] | None = None,
 ) -> EvalManifest:
     """Generate an eval manifest by scanning the output directory.
 
@@ -359,6 +435,11 @@ def generate_manifest(
         wiki_git_commit: Optional git commit hash of wiki content
         content_root: Optional content root directory path
         runtime_root: Optional runtime root directory path
+        min_llm_success_ratio: Minimum real-LLM page share required for READY; below it
+            (or on provider circuit-break / mock LLM) the run is NOT_READY
+        quality_summary: Optional hallucination-risk summary built by
+            :func:`repo_wiki.orchestration.hallucination_risk.build_quality_summary`;
+            consumed by the release publish gate (high risk => refuse to publish)
 
     Returns:
         Populated EvalManifest instance
@@ -412,7 +493,7 @@ def generate_manifest(
 
     actual_zh = Path(output_dir) / "repowiki" / "zh"
     canonical_zh = Path(target_repo) / ".repo-agent-eval" / "runs" / run_id / "repowiki" / "zh"
-    candidate_repowiki_zh_root = actual_zh if actual_zh.exists() else canonical_zh
+    candidate_repowiki_zh_root = actual_zh if profile.content_subdir else canonical_zh
     candidate_content_root = candidate_repowiki_zh_root / "content"
     candidate_meta_root = candidate_repowiki_zh_root / "meta"
 
@@ -431,8 +512,10 @@ def generate_manifest(
         readiness_reasons.append("missing_candidate_content_root")
     if not candidate_meta_root.exists():
         readiness_reasons.append("missing_candidate_meta_root")
+    llm_reasons = _llm_readiness_reasons(stats, page_registry, min_llm_success_ratio)
+    readiness_reasons.extend(llm_reasons)
 
-    if target_dirty or not git_fresh:
+    if target_dirty or not git_fresh or llm_reasons:
         readiness_state = "NOT_READY"
     elif readiness_reasons:
         readiness_state = "REVIEW_ONLY"
@@ -468,6 +551,7 @@ def generate_manifest(
         files=files,
         evidence=evidence,
         stats=stats or {},
+        quality_summary=quality_summary or {},
         metadata=metadata or {},
     )
 
@@ -595,20 +679,44 @@ def resolve_revision_with_fallback(path: Path | str) -> tuple[str, str]:
     return compute_revision_fallback(path), "hash-fallback"
 
 
-def is_git_dirty(repo_path: Path | str) -> bool:
-    """Return True when the repository has uncommitted changes or untracked files."""
+def is_git_dirty(repo_path: Path | str, *, isolated_output: Path | None = None) -> bool:
+    """Include all tracked changes and untracked files outside the isolated runs bucket."""
     try:
-        result = subprocess.run(
-            ["git", "status", "--porcelain"],
+        git_root = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
             cwd=str(repo_path),
             capture_output=True,
             text=True,
             timeout=5,
         )
-        if result.returncode == 0:
-            return bool(result.stdout.strip())
-    except Exception:
-        pass
+        if git_root.returncode != 0:
+            return False
+        root = Path(git_root.stdout.rstrip("\n")).resolve()
+        excluded = [root / ".repo-agent-eval"]
+        if isolated_output is not None:
+            output = isolated_output.resolve()
+            if output.name == "runs":
+                output = output.parent
+            if output != root and output.is_relative_to(root):
+                excluded.append(output)
+        result = subprocess.run(
+            ["git", "status", "--porcelain", "-z", "--untracked-files=all"],
+            cwd=root,
+            capture_output=True,
+            timeout=5,
+        )
+        if result.returncode != 0:
+            return True
+        for entry in result.stdout.split(b"\0"):
+            if not entry:
+                continue
+            if not entry.startswith(b"?? "):
+                return True
+            path = root / os.fsdecode(entry[3:])
+            if not any(path.is_relative_to(directory) for directory in excluded):
+                return True
+    except (OSError, subprocess.TimeoutExpired):
+        return is_git_repository(repo_path)
     return False
 
 

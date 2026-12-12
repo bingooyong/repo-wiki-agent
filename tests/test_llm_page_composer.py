@@ -1010,5 +1010,153 @@ class TestCategoryToDocType:
         assert result == "development"
 
 
+def _bound_api_input(tmp_path):
+    from repo_wiki.evidence.ranking import EvidenceCandidate, PageEvidenceBinding
+
+    page = WikiPagePlan(
+        page_id="config-api",
+        title="配置",
+        category=WikiTaxonomyCategory.API_REFERENCE,
+        output_path="api/config.md",
+        source_requirements=SourceRequirement(endpoints=["GET /path", "GET /config"]),
+    )
+    ctx = ComposerContext(
+        "sample",
+        "python",
+        "unknown",
+        str(tmp_path),
+        endpoints=[{"method": "GET", "path": "/config"}],
+    )
+    span = EvidenceSpanRecord(
+        digest="test-digest",
+        file_path="src/core/config.py",
+        language="python",
+        line_start=216,
+        line_end=224,
+        symbol="open_config",
+        span_text="def open_config(path):\n    if path.exists():\n        return path.read_text()\n    return None",
+    )
+    binding = PageEvidenceBinding(page.page_id, "api", [EvidenceCandidate(1, span, 1, [], 0)])
+    return build_composer_input(page, binding, ctx)
+
+
+@pytest.mark.parametrize("compact", ["0", "1"])
+def test_prompt_keeps_code_lines_and_only_shows_scanned_route(tmp_path, monkeypatch, compact):
+    monkeypatch.setenv("REPO_WIKI_COMPACT_LLM_PROMPT", compact)
+    composer = create_composer(workspace_root=tmp_path)
+    page_input = _bound_api_input(tmp_path)
+    prompt = composer.render_prompt(page_input)
+    assert "src/core/config.py:216-219" in prompt
+    assert "    if path.exists():\n        return path.read_text()" in prompt
+    assert "GET /path" not in prompt
+    if compact == "1":
+        assert "GET /config" in prompt
+        assert all(heading in prompt for heading in page_input.page_plan.required_sections)
+    # A change in the indentation of the actual request changes its cache identity.
+    span = page_input.evidence_binding.candidates[0].span
+    span.span_text = span.span_text.replace("        return", "    return")
+    assert composer.render_prompt(page_input) != prompt
+
+
+def test_composer_resolves_only_claims_selected_by_author(tmp_path):
+    from repo_wiki.verifier.citation_fact_coverage import (
+        build_claim_coverage,
+        extract_citation_refs_with_lines,
+    )
+
+    composer = create_composer(workspace_root=tmp_path)
+    page_input = _bound_api_input(tmp_path)
+    line = "配置入口使用 `path.exists()` 检查路径，只有文件存在时才读取内容。<cite>S1</cite>"
+    markdown = f"{line}\n\n<!-- source:S1 -->\n\n<!-- source:S1 -->\n\n"
+    markdown += "下面是另一个未经引用的配置行为，此实现从 `cache` 返回缓存的数据。\n"
+    normalized = composer._resolve_source_marks(markdown, page_input.evidence_binding)
+    citation = "src/core/config.py:216-219"
+    assert f"读取内容。<cite>{citation}</cite>" in normalized
+    assert normalized.count("def open_config(path):") == 1
+    assert page_input.evidence_binding.candidates[0].span.span_text in normalized
+    refs = extract_citation_refs_with_lines(normalized)
+    coverage = build_claim_coverage(
+        normalized,
+        page="config",
+        valid_repo_citation_lines={ref.line for ref in refs if ref.raw == citation},
+    )
+    assert coverage["covered"] == 1 and coverage["total"] == 2
+
+
+def test_excerpt_limits_keep_exact_lines_and_protect_literal_examples(tmp_path):
+    composer = create_composer(workspace_root=tmp_path)
+    page_input = _bound_api_input(tmp_path)
+    span = page_input.evidence_binding.candidates[0].span
+    span.line_end = 300
+    span.span_text = "\n".join(["x = '```'"] + ["y = value"] * 23 + ["beyond_budget = True"])
+    prompt = composer.render_prompt(page_input)
+    assert "src/core/config.py:216-239" in prompt and "beyond_budget" not in prompt
+    assert "````python\nx = '```'" in prompt
+    literal = "~~~\n<!-- source:S1 -->\n<cite>S1</cite>\n~~~\n\n`<cite>S1</cite>`\n"
+    assert composer._resolve_source_marks(literal, page_input.evidence_binding) == literal
+    span.span_text = "def ready():\n    return True\n"
+    span.line_end = 218
+    assert "src/core/config.py:216-218" in composer.render_prompt(page_input)
+
+
+@pytest.mark.asyncio
+async def test_unknown_selection_rejects_with_actual_usage_and_rendered_request(
+    tmp_path, monkeypatch
+):
+    from repo_wiki.llm.models import ChatResponse
+
+    composer = create_composer(workspace_root=tmp_path)
+    page_input = _bound_api_input(tmp_path)
+    page_input.rendered_prompt = composer.render_prompt(page_input)
+
+    async def recorded_response(prompt, title):
+        assert prompt == page_input.rendered_prompt
+        return ChatResponse(
+            content="# 配置\n结论<cite>S99</cite>",
+            model="mock",
+            usage={"prompt_tokens": 10, "completion_tokens": 7},
+        )
+
+    monkeypatch.setattr(composer, "_call_llm", recorded_response)
+    output = await composer.compose_page(page_input)
+    assert output.rejected and output.rejection_reason == "Unknown bound citation S99"
+    assert output.tokens_used == 17
+
+
+def test_position_only_evidence_cannot_be_quoted(tmp_path):
+    composer = create_composer(workspace_root=tmp_path)
+    page_input = _bound_api_input(tmp_path)
+    page_input.evidence_binding.candidates[0].span.span_text = ""
+    assert "仅有位置索引" in composer.render_prompt(page_input)
+    for mark in ("<!-- source:S1 -->", "<cite>S1</cite>"):
+        with pytest.raises(ValueError, match="No source text"):
+            composer._resolve_source_marks(mark, page_input.evidence_binding)
+
+
+@pytest.mark.asyncio
+async def test_compose_expands_bound_source_in_returned_markdown(tmp_path, monkeypatch):
+    from repo_wiki.llm.models import ChatResponse
+
+    composer = create_composer(workspace_root=tmp_path)
+    page_input = _bound_api_input(tmp_path)
+
+    async def recorded_response(prompt, title):
+        assert page_input.evidence_binding.candidates[0].span.span_text in prompt
+        return ChatResponse(
+            content="# 配置\n\n"
+            + "源码检查路径存在后才读取配置文件。" * 9
+            + "<cite>S1</cite>\n\n<!-- source:S1 -->",
+            model="mock",
+            usage={"total_tokens": 23},
+        )
+
+    monkeypatch.setattr(composer, "_call_llm", recorded_response)
+    output = await composer.compose_page(page_input)
+    assert not output.rejected
+    assert output.tokens_used == 23
+    assert "<cite>src/core/config.py:216-219</cite>" in output.markdown
+    assert page_input.evidence_binding.candidates[0].span.span_text in output.markdown
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

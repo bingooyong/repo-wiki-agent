@@ -1,51 +1,14 @@
-# Quality Guidelines
+# Quality checks
 
-> Code quality standards for backend development.
+Run tests with the project's Python environment. Pytest, Ruff and mypy entry points are defined in `Makefile`. Ruff's line length and rule selection are in `pyproject.toml`.
 
----
+```sh
+python -m pytest tests/test_rule_first_planner.py
+ruff check .
+mypy repo_wiki
+python -m pytest tests
+```
 
-## Overview
+Use a temporary repository for generated fixtures. `tests/test_rule_first_planner.py` checks stable planner outputs. `tests/test_qoder_like_profile.py` exercises the isolated run layout and its page registry. `tests/test_local_agent_contracts.py` distinguishes release discovery, freshness and malformed metadata through the consumer's interface.
 
-<!--
-Document your project's quality standards here.
-
-Questions to answer:
-- What patterns are forbidden?
-- What linting rules do you enforce?
-- What are your testing requirements?
-- What code review standards apply?
--->
-
-(To be filled by the team)
-
----
-
-## Forbidden Patterns
-
-<!-- Patterns that should never be used and why -->
-
-(To be filled by the team)
-
----
-
-## Required Patterns
-
-<!-- Patterns that must always be used -->
-
-(To be filled by the team)
-
----
-
-## Testing Requirements
-
-<!-- What level of testing is expected -->
-
-(To be filled by the team)
-
----
-
-## Code Review Checklist
-
-<!-- What reviewers should check -->
-
-(To be filled by the team)
+Keep candidate generation, strict verification and publication observable independently. A test using a mock LLM demonstrates behavior under that fixture. For a real-provider acceptance claim record the run, provider outcome, strict report and publish result. When verifying a regression in a gate, include the failing input and assert its reason code. Published navigation and files must resolve inside the stable release.

@@ -1,0 +1,249 @@
+{
+  "run": "real-20261204-r3",
+  "date": "2026-12-04",
+  "scope": "Fresh generation in two clean isolated source checkouts with repository-local canonical Qoder baselines.",
+  "evidence_root": ".repo-agent-eval/matrix-20261204-r3",
+  "candidate_path_from_source_checkout": ".repo-agent-eval/runs/real-20261204-r3",
+  "baseline_path_from_source_checkout": ".qoder/repowiki/zh",
+  "generator_commit": "e8e9b82fc371ed383d99c50c4aee6540c6ac0761",
+  "validator_commit": "e8e9b82fc371ed383d99c50c4aee6540c6ac0761",
+  "commands": {
+    "config": "repo-wiki config --ci --probe",
+    "generate": "repo-wiki generate --profile qoder-like --output .repo-agent-eval --run-id real-20261204-r3",
+    "verify": "repo-wiki verify --profile qoder-like --ci --output <candidate-run-root>",
+    "compare": "repo-wiki compare --target <candidate-run-root> --baseline <source-checkout>/.qoder/repowiki/zh --output <comparison-dir> --ci",
+    "cost": "repo-wiki cost-estimate --output .repo-agent-eval --run real-20261204-r3",
+    "release": "repo-wiki release-publish --output .repo-agent-eval --run real-20261204-r3"
+  },
+  "provenance": {
+    "stage_exits_and_seconds": "<evidence_root>/<repo>/execution.json",
+    "stage_output": "<evidence_root>/<repo>/<stage>.stdout and .stderr",
+    "candidate_manifest": "<candidate-run-root>/manifest.json",
+    "strict_report": "<candidate-run-root>/reports/strict-verify-output.json",
+    "compare_report": "<evidence_root>/<repo>/comparison/qoder-comparison-report.json",
+    "indexed_commit_note": "The R3 runner recorded the isolated source HEAD as indexed_commit before generating. There are no separate init or index command records in execution.json.",
+    "cost_note": "Estimated USD from actual generation token usage at the CLI rate of USD 0.001 per 1K tokens. Config and probe usage are outside this estimate."
+  },
+  "rows": [
+    {
+      "repo": "repo-agent",
+      "source_commit": "0d6533fafdd8e0cb8b51b4dd00df4de4bb4803b2",
+      "manifest_target_git_commit": "0d6533fafdd8e0cb8b51b4dd00df4de4bb4803b2",
+      "manifest_wiki_git_commit": "0d6533fafdd8e0cb8b51b4dd00df4de4bb4803b2",
+      "target_dirty": false,
+      "stages": {
+        "config": {"exit": 0, "seconds": 2.82},
+        "generate": {"exit": 0, "seconds": 609.06},
+        "verify": {"exit": 1, "seconds": 20.39},
+        "compare": {"exit": 1, "seconds": 18.18},
+        "cost": {"exit": 0, "seconds": 0.55},
+        "release": {"exit": 2, "seconds": 0.61}
+      },
+      "generation": {
+        "provider_adapter": "openai",
+        "model": "MiniMax-M2.7",
+        "mode": "real",
+        "pages": 77,
+        "llm_calls": 77,
+        "fallback_pages": 0,
+        "actual_tokens": 330909,
+        "estimated_cost_usd_from_actual_tokens": 0.330909,
+        "candidate_manifest_readiness": "READY",
+        "knowledge_cards": {"modules": 24, "cards": 79, "strict_schema_check": "PASS"}
+      },
+      "strict": {
+        "grade": "FAIL",
+        "summary": {"total": 31, "pass": 22, "warn": 1, "fail": 8, "hard_gate_failures": 8},
+        "page_volume": {"pages": 77, "min_lines": 103, "median_lines": 244, "max_lines": 404},
+        "claim_coverage": {"covered_claims": 1327, "total_claims": 1482, "coverage_ratio": 0.8954116059379217, "required": 0.95},
+        "unresolved_fact_conflicts": 24,
+        "invalid_citations": 2,
+        "hard_reason_codes": [
+          "QODER_UNRESOLVED_FACT_CONFLICT",
+          "QODER_CITATION_INVALID",
+          "QODER_CITATION_FACT_COVERAGE_LOW",
+          "QODER_FILE_REF_BROKEN",
+          "QODER_API_MERMAID_MISSING",
+          "QODER_API_AGGREGATION_LOW",
+          "QODER_PAGE_DUMP",
+          "QODER_PROSE_TOO_LOW"
+        ]
+      },
+      "compare": {
+        "status": "NOT_READY",
+        "baseline_read_only_verified": true,
+        "baseline_fingerprint": "51ad87bb7dc11f49c07a34e4435aad9d55f0a865494a2522f98048c998f24f21",
+        "baseline_pages": 71,
+        "candidate_pages": 77,
+        "broken_links": 37,
+        "readiness_reasons": ["STRICT_VERIFY_NOT_PASS", "QODER_COMPARISON_NOT_READY", "MANUAL_REVIEW_REQUIRED"]
+      },
+      "release": {
+        "published": false,
+        "stable_manifest_present": false,
+        "error": "Strict verify grade is not PASS; cannot publish"
+      },
+      "sha256": {
+        "candidate_manifest": "6280f72a88d357570c9a00859b7a0e9e28875e0782749261c53bab4a96d2f0fd",
+        "strict_report": "f55a93df98a936348457de3debc4555bae472b897bd94f69dc032b34f3f57525",
+        "compare_report": "ddb88945b46b4453fcc10fe6f41d76fa537c4fcd3d5b9333d115af82308856da"
+      }
+    },
+    {
+      "repo": "ai-testing",
+      "source_commit": "096d5771959b5346e00394f3a4a1614bb2ccb692",
+      "manifest_target_git_commit": "096d5771959b5346e00394f3a4a1614bb2ccb692",
+      "manifest_wiki_git_commit": "096d5771959b5346e00394f3a4a1614bb2ccb692",
+      "target_dirty": false,
+      "stages": {
+        "config": {"exit": 0, "seconds": 3.06},
+        "generate": {"exit": 0, "seconds": 649.23},
+        "verify": {"exit": 1, "seconds": 15.76},
+        "compare": {"exit": 1, "seconds": 15.24},
+        "cost": {"exit": 0, "seconds": 0.52},
+        "release": {"exit": 2, "seconds": 0.51}
+      },
+      "generation": {
+        "provider_adapter": "openai",
+        "model": "MiniMax-M2.7",
+        "mode": "real",
+        "pages": 75,
+        "llm_calls": 75,
+        "fallback_pages": 0,
+        "actual_tokens": 326647,
+        "estimated_cost_usd_from_actual_tokens": 0.326647,
+        "candidate_manifest_readiness": "READY",
+        "knowledge_cards": {"modules": 8, "cards": 29, "strict_schema_check": "PASS", "baseline_comparison": "r3-ai-testing-knowledge-comparison.json"}
+      },
+      "strict": {
+        "grade": "FAIL",
+        "summary": {"total": 31, "pass": 23, "warn": 0, "fail": 8, "hard_gate_failures": 8},
+        "page_volume": {"pages": 75, "min_lines": 117, "median_lines": 263, "max_lines": 404},
+        "claim_coverage": {"covered_claims": 1366, "total_claims": 1521, "coverage_ratio": 0.8980933596318211, "required": 0.95},
+        "unresolved_fact_conflicts": 92,
+        "invalid_citations": 6,
+        "hard_reason_codes": [
+          "QODER_UNRESOLVED_FACT_CONFLICT",
+          "QODER_CITATION_INVALID",
+          "QODER_CITATION_FACT_COVERAGE_LOW",
+          "QODER_CITATION_RELEVANCE_MISMATCH",
+          "QODER_API_MERMAID_MISSING",
+          "QODER_API_AGGREGATION_LOW",
+          "QODER_PAGE_DUMP",
+          "QODER_PROSE_TOO_LOW"
+        ]
+      },
+      "compare": {
+        "status": "NOT_READY",
+        "baseline_read_only_verified": true,
+        "baseline_fingerprint": "7f7bb54afc6ae66cc82131b7c1abac92834a309905b080f254a0ec7e47520ed3",
+        "baseline_pages": 70,
+        "candidate_pages": 75,
+        "broken_links": 25,
+        "readiness_reasons": ["STRICT_VERIFY_NOT_PASS", "QODER_COMPARISON_NOT_READY", "MANUAL_REVIEW_REQUIRED"]
+      },
+      "release": {
+        "published": false,
+        "stable_manifest_present": false,
+        "error": "Strict verify grade is not PASS; cannot publish"
+      },
+      "sha256": {
+        "candidate_manifest": "8f339070116b5ef2f86dea1dce5c9a569619961312f4fb0711e9cb5778ed6665",
+        "strict_report": "a9850970d7d1e6567ab1f851fc3632ea904ed99b6fb7cf65592c53542ecd4aae",
+        "compare_report": "1d7840490efb5231095320ca7d86dddd62c7541206be328ac1ea77e17176523a"
+      }
+    }
+  ],
+  "decision": "NO-GO / NOT_READY. Strict verification and long-form compare failed for both candidates. A separate ai-testing knowledge-card comparison records gaps in module scope, card types, and content depth. Human review remains open. Neither candidate was published.",
+  "strict_replay": {
+    "command": "QoderLikeVerifierService(candidate, strict=True).verify(ci=True)",
+    "scope": "Read-only replay of third-round candidate pages with a later validator. Source and historical reports are preserved.",
+    "results": {
+      "repo-agent": {
+        "validator_commit": "c19be880572fb349084f6ceda06b2e56d3cd2149",
+        "candidate_manifest_sha256": "6280f72a88d357570c9a00859b7a0e9e28875e0782749261c53bab4a96d2f0fd",
+        "original_verify_sha256": "f55a93df98a936348457de3debc4555bae472b897bd94f69dc032b34f3f57525",
+        "report": ".repo-agent-eval/matrix-20261204-r3/repo-agent/strict-replay-c19be88.json",
+        "report_sha256": "2b29237d48de96ec1d12d4987264310f6a5855238211a0de92e14a213d613255",
+        "status": "NOT_READY",
+        "grade": "FAIL",
+        "summary": {
+          "total": 32,
+          "pass": 21,
+          "warn": 1,
+          "fail": 10,
+          "hard_gate_failures": 10,
+          "soft_gate_failures": 0
+        },
+        "hard_gate_codes": [
+          "QODER_UNRESOLVED_FACT_CONFLICT",
+          "QODER_CRITICAL_FALSE_FACT",
+          "QODER_CITATION_INVALID",
+          "QODER_CITATION_FACT_COVERAGE_LOW",
+          "QODER_CITATION_GRANULARITY_LOW",
+          "QODER_FILE_REF_BROKEN",
+          "QODER_API_MERMAID_MISSING",
+          "QODER_API_AGGREGATION_LOW",
+          "QODER_PAGE_DUMP",
+          "QODER_PROSE_TOO_LOW"
+        ],
+        "claim_coverage": {
+          "covered_claims": 1610,
+          "total_claims": 1780,
+          "coverage_ratio": 0.9044943820224719
+        },
+        "sections": {
+          "sourced": 310,
+          "eligible": 350
+        },
+        "diagrams": {
+          "sourced": 22,
+          "eligible": 22
+        }
+      },
+      "ai-testing": {
+        "validator_commit": "c19be880572fb349084f6ceda06b2e56d3cd2149",
+        "candidate_manifest_sha256": "8f339070116b5ef2f86dea1dce5c9a569619961312f4fb0711e9cb5778ed6665",
+        "original_verify_sha256": "a9850970d7d1e6567ab1f851fc3632ea904ed99b6fb7cf65592c53542ecd4aae",
+        "report": ".repo-agent-eval/matrix-20261204-r3/ai-testing/strict-replay-c19be88.json",
+        "report_sha256": "ac4a76ded3d83198d5cf5538d2d3138c770bf771d9dcb6b20767959ab7b1707d",
+        "status": "NOT_READY",
+        "grade": "FAIL",
+        "summary": {
+          "total": 32,
+          "pass": 21,
+          "warn": 0,
+          "fail": 11,
+          "hard_gate_failures": 11,
+          "soft_gate_failures": 0
+        },
+        "hard_gate_codes": [
+          "QODER_UNRESOLVED_FACT_CONFLICT",
+          "QODER_CRITICAL_FALSE_FACT",
+          "QODER_CITATION_INVALID",
+          "QODER_CITATION_EVIDENCE_SCOPE",
+          "QODER_CITATION_FACT_COVERAGE_LOW",
+          "QODER_CITATION_RELEVANCE_MISMATCH",
+          "QODER_CITATION_GRANULARITY_LOW",
+          "QODER_API_MERMAID_MISSING",
+          "QODER_API_AGGREGATION_LOW",
+          "QODER_PAGE_DUMP",
+          "QODER_PROSE_TOO_LOW"
+        ],
+        "claim_coverage": {
+          "covered_claims": 1671,
+          "total_claims": 1806,
+          "coverage_ratio": 0.925249169435216
+        },
+        "sections": {
+          "sourced": 314,
+          "eligible": 354
+        },
+        "diagrams": {
+          "sourced": 23,
+          "eligible": 23
+        }
+      }
+    }
+  }
+}

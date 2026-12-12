@@ -165,7 +165,7 @@ repo-wiki 是一个本地优先（local-first）的 CLI 工具，专为后端仓
 
 > 详见 [requirements.md](./requirements.md) 功能需求定义。
 > 详见 [design.md](./design.md) 系统设计定义。
-> 详见 [tasks.md](./tasks.md) 交付任务定义。
+> 当前交付任务与依赖见 [Trellis 路线图](../../../.trellis/tasks/11-22-qoder-plus-roadmap/prd.md)。
 >
 > 项目信息：
 > - Implementation plans: `docs/plans/`

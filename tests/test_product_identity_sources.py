@@ -283,6 +283,10 @@ def test_docs_inventory_does_not_treat_agents_or_eval_reports_as_product_source_
     tmp_path: Path,
 ) -> None:
     _write_conduit_fixture(tmp_path)
+    (tmp_path / "docs" / "eval").mkdir()
+    (tmp_path / "docs" / "eval" / "round1.md").write_text(
+        "# Evaluation\n", encoding="utf-8"
+    )
 
     inventory = scan_repository_docs_inventory(
         tmp_path, _source_inventory(), incremental=False, persist_cache=False
@@ -295,7 +299,12 @@ def test_docs_inventory_does_not_treat_agents_or_eval_reports_as_product_source_
     assert readme["authority_level"] == "source_backed"
     assert readme["authority_score"] >= 0.5
 
-    for banned in ("AGENTS.md", "round3-report.md", ".repo-agent-eval/repowiki/zh/notes.md"):
+    for banned in (
+        "AGENTS.md",
+        "round3-report.md",
+        "docs/eval/round1.md",
+        ".repo-agent-eval/repowiki/zh/notes.md",
+    ):
         assert banned not in by_path, f"{banned} must not be a product source-doc"
 
     overview = by_path["docs/00-overview.md"]

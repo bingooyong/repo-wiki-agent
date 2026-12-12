@@ -422,6 +422,7 @@ def _recompute_qoder_comparison_report(
         _count_markdown_pages,
         _load_manual_review_result,
         _metric_score,
+        _resolve_compare_content_root,
     )
     from repo_wiki.orchestration.readiness_schema import evaluate_replacement_readiness_v2
     from repo_wiki.verifier.qoder_baseline_registry import (
@@ -432,22 +433,31 @@ def _recompute_qoder_comparison_report(
     from repo_wiki.verifier.qoder_parity_metrics import create_parity_report
     from repo_wiki.verifier.qoder_strict_verifier import verify_qoder_like
 
+    baseline_for_registry = (
+        baseline.parent if baseline.name == "content" and baseline.parent.name == "zh" else baseline
+    )
     try:
-        baseline_entry = register_single_qoder_baseline(target_root=target, baseline_root=baseline)
+        baseline_entry = register_single_qoder_baseline(
+            target_root=target, baseline_root=baseline_for_registry
+        )
     except ValueError as exc:
         raise G005QualityGateError(f"Qoder baseline registry validation failed: {exc}") from exc
     baseline = baseline_entry.root
 
-    path_result = create_repaired_comparator(target, baseline).compare()
-    parity_dict = create_parity_report(target, baseline_root=baseline).to_dict()
+    comparison_target = _resolve_compare_content_root(target)
+    comparison_baseline = _resolve_compare_content_root(baseline)
+    path_result = create_repaired_comparator(comparison_target, comparison_baseline).compare()
+    parity_dict = create_parity_report(
+        comparison_target, baseline_root=comparison_baseline
+    ).to_dict()
     metrics_by_name = {m["metric_name"]: m for m in parity_dict.get("metrics", [])}
     strict_result = verify_qoder_like(target, ci=True, strict=True)
-    pages_target = _count_markdown_pages(target)
-    pages_baseline = _count_markdown_pages(baseline)
+    pages_target = _count_markdown_pages(comparison_target)
+    pages_baseline = _count_markdown_pages(comparison_baseline)
 
     report_json: dict[str, Any] = {
-        "target": str(target),
-        "baseline": str(baseline),
+        "target": str(comparison_target),
+        "baseline": str(comparison_baseline),
         "baseline_registry": {
             "source": baseline_entry.source,
             "root": str(baseline_entry.root),
@@ -467,10 +477,14 @@ def _recompute_qoder_comparison_report(
                 if pages_baseline
                 else None,
             },
-            "chinese_directory_depth": _compute_chinese_directory_depth(target, baseline),
+            "chinese_directory_depth": _compute_chinese_directory_depth(
+                comparison_target, comparison_baseline
+            ),
             "toc_coverage": _metric_score(metrics_by_name.get("toc_presence")),
             "citation_coverage": _metric_score(metrics_by_name.get("citation_coverage")),
-            "file_line_reference_coverage": _compute_file_line_citation_coverage(target),
+            "file_line_reference_coverage": _compute_file_line_citation_coverage(
+                comparison_target
+            ),
             "mermaid_coverage": _metric_score(metrics_by_name.get("mermaid_presence")),
             "prose_list_ratio": _metric_score(metrics_by_name.get("prose_list_ratio")),
             "api_aggregation_quality": _metric_score(metrics_by_name.get("api_aggregation")),
@@ -479,7 +493,7 @@ def _recompute_qoder_comparison_report(
             ),
             "broken_links": _broken_links(metrics_by_name.get("file_reference_integrity")),
             "stale_git_commit": _compute_stale_git(target, baseline),
-            "llm_generation_coverage": _compute_llm_generation_coverage(target),
+            "llm_generation_coverage": _compute_llm_generation_coverage(comparison_target),
         },
         "parity_summary": parity_dict.get("summary", {}),
         "parity_blocked": parity_dict.get("blocked", False),

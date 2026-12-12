@@ -35,7 +35,17 @@ def index_command(config: Path | None = typer.Option(None, "--config")) -> None:
 
 
 @app.command("update")
-def update_command(config: Path | None = typer.Option(None, "--config")) -> None:
+def update_command(
+    config: Path | None = typer.Option(None, "--config"),
+    profile: str = typer.Option("default", "--profile"),
+    output: str | None = typer.Option(None, "--output"),
+    run_id: str | None = typer.Option(None, "--run-id"),
+) -> None:
+    if profile == "qoder-like":
+        generate_command(profile=profile, output=output, run_id=run_id, config=config, ci=False)
+        return
+    if profile != "default" or output or run_id:
+        raise typer.BadParameter("Use --profile qoder-like for isolated incremental output")
     _run_with_service("update", config)
 
 
@@ -85,26 +95,31 @@ def generate_command(
     ci: bool = typer.Option(False, "--ci", help="Run in CI mode (strict verification)"),
 ) -> None:
     """Generate wiki content using specified eval profile."""
-    from repo_wiki.orchestration.eval_layout import get_eval_profile, reject_unsafe_output_root
+    from repo_wiki.orchestration.eval_layout import (
+        get_eval_profile,
+        override_eval_profile_root,
+        reject_unsafe_output_root,
+    )
 
     # Get the profile
     eval_profile = get_eval_profile(profile)
 
     # Override output root if specified
     if output:
-        from repo_wiki.orchestration.eval_layout import EvalOutputProfile
-
-        eval_profile = EvalOutputProfile(
-            name=profile,
-            root=output,
-            create_subdirs=eval_profile.create_subdirs,
-            content_subdir=eval_profile.content_subdir,
-        )
+        eval_profile = override_eval_profile_root(eval_profile, output)
         # Validate unsafe output roots
         reject_unsafe_output_root(output)
 
-    _run_with_service("generate", config, eval_profile=eval_profile, run_id=run_id)
+    generated = _run_with_service("generate", config, eval_profile=eval_profile, run_id=run_id)
     if ci:
+        if eval_profile.content_subdir:
+            verify_command(
+                profile=profile,
+                output=str(Path(generated["manifest_path"]).parent),
+                ci=True,
+                config=config,
+            )
+            return
         cfg = load_config(config)
         service = RepoWikiService(cfg)
         result = service.verify(ci=True)
@@ -149,18 +164,12 @@ def improve_command(
         raise typer.BadParameter("improve currently supports --profile qoder-like only")
 
     from repo_wiki.orchestration.eval_layout import (
-        EvalOutputProfile,
         get_eval_profile,
+        override_eval_profile_root,
         reject_unsafe_output_root,
     )
 
-    eval_profile = get_eval_profile(profile)
-    eval_profile = EvalOutputProfile(
-        name=profile,
-        root=output,
-        create_subdirs=eval_profile.create_subdirs,
-        content_subdir=eval_profile.content_subdir,
-    )
+    eval_profile = override_eval_profile_root(get_eval_profile(profile), output)
     reject_unsafe_output_root(output)
 
     env_updates = {
@@ -242,6 +251,10 @@ def improve_status_command(
     llm_stats = stats.get("llm", {}) if isinstance(stats, dict) else {}
     cache_path = _resolve_status_cache_path(output, run_dir, llm_stats)
     cache_summary = _read_composer_cache_summary(cache_path, limit=limit)
+    if cache_summary.get("stats"):
+        for name in ("cache_hits", "cache_misses", "skipped_pages", "regenerated_pages"):
+            if name in llm_stats:
+                cache_summary["stats"][name] = llm_stats[name]
 
     content_root = (
         Path(manifest.get("content_root") or run_dir / "content")
@@ -272,6 +285,7 @@ def improve_status_command(
             "actual_cost_usd": llm_stats.get("actual_cost_usd"),
         },
         "composer_cache": cache_summary,
+        "cost_comparison": stats.get("incremental", {}).get("cost_comparison"),
         "reports": {
             "qoder_comparison_markdown": str(reports_dir / "qoder-comparison-report.md"),
             "qoder_comparison_json": str(reports_dir / "qoder-comparison-report.json"),
@@ -730,30 +744,34 @@ def compare_command(
     from repo_wiki.verifier.qoder_strict_verifier import verify_qoder_like
 
     requested_formats = _normalize_formats(format)
+    comparison_target = _resolve_compare_content_root(target)
+    comparison_baseline = _resolve_compare_content_root(baseline)
     try:
-        baseline_entry = register_single_qoder_baseline(target_root=target, baseline_root=baseline)
+        baseline_entry = register_single_qoder_baseline(
+            target_root=comparison_target, baseline_root=baseline
+        )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     baseline = baseline_entry.root
 
-    comparator = create_repaired_comparator(target, baseline)
+    comparator = create_repaired_comparator(comparison_target, comparison_baseline)
     path_result = comparator.compare()
 
-    parity_report = create_parity_report(target, baseline_root=baseline)
+    parity_report = create_parity_report(comparison_target, baseline_root=comparison_baseline)
     parity_dict = parity_report.to_dict()
     metrics_by_name = {m["metric_name"]: m for m in parity_dict.get("metrics", [])}
 
     strict_result = verify_qoder_like(target, ci=True, strict=True)
     stale_git = _compute_stale_git(target, baseline)
-    pages_target = _count_markdown_pages(target)
-    pages_baseline = _count_markdown_pages(baseline)
-    chinese_depth = _compute_chinese_directory_depth(target, baseline)
-    file_line = _compute_file_line_citation_coverage(target)
-    llm_generation = _compute_llm_generation_coverage(target)
+    pages_target = _count_markdown_pages(comparison_target)
+    pages_baseline = _count_markdown_pages(comparison_baseline)
+    chinese_depth = _compute_chinese_directory_depth(comparison_target, comparison_baseline)
+    file_line = _compute_file_line_citation_coverage(comparison_target)
+    llm_generation = _compute_llm_generation_coverage(comparison_target)
 
     report_json = {
-        "target": str(target),
-        "baseline": str(baseline),
+        "target": str(comparison_target),
+        "baseline": str(comparison_baseline),
         "baseline_registry": {
             "source": baseline_entry.source,
             "root": str(baseline_entry.root),
@@ -777,6 +795,11 @@ def compare_command(
             "toc_coverage": _metric_score(metrics_by_name.get("toc_presence")),
             "citation_coverage": _metric_score(metrics_by_name.get("citation_coverage")),
             "file_line_reference_coverage": file_line,
+            "link_form_coverage": _metric_score(metrics_by_name.get("link_form_coverage")),
+            "line_anchor_coverage": _metric_score(metrics_by_name.get("line_anchor_coverage")),
+            "section_source_coverage": _metric_score(
+                metrics_by_name.get("section_source_coverage")
+            ),
             "mermaid_coverage": _metric_score(metrics_by_name.get("mermaid_presence")),
             "prose_list_ratio": _metric_score(metrics_by_name.get("prose_list_ratio")),
             "api_aggregation_quality": _metric_score(metrics_by_name.get("api_aggregation")),
@@ -851,10 +874,23 @@ def compare_command(
 
 
 @app.command("cost-estimate")
-def cost_estimate_command(config: Path | None = typer.Option(None, "--config")) -> None:
+def cost_estimate_command(
+    config: Path | None = typer.Option(None, "--config"),
+    output: Path | None = typer.Option(None, "--output"),
+    run: str | None = typer.Option(None, "--run"),
+) -> None:
     cfg = load_config(config)
     service = RepoWikiService(cfg)
     result = service.cost_estimate()
+    eval_root = output or Path(cfg.project.root) / ".repo-agent-eval"
+    try:
+        manifest_path = select_run(eval_root, run) / "manifest.json"
+    except ValueError as exc:
+        if output or run:
+            raise typer.BadParameter(str(exc)) from exc
+    else:
+        data = _read_json_file(manifest_path, {})
+        result["cost_comparison"] = data.get("stats", {}).get("incremental", {}).get("cost_comparison")
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
@@ -870,10 +906,18 @@ def config_command(
     max_retries: int = typer.Option(None, "--max-retries", help="Max retry attempts"),
     ci: bool = typer.Option(False, "--ci", help="Machine-readable JSON output"),
     config: Path | None = typer.Option(None, "--config", help="Config file path"),
+    probe: bool = typer.Option(
+        False,
+        "--probe/--no-probe",
+        help="Send one minimal max_tokens=8 request to classify credential/endpoint errors",
+    ),
 ) -> None:
     """Run LLM configuration diagnostics.
 
     Validates provider/model/base_url/api_key_env/budget fields and outputs reason codes.
+    Preflight always checks protocol consistency and HTTP client construction offline
+    (LLM_ENDPOINT_MISMATCH / LLM_CLIENT_INIT_FAILED); --probe additionally verifies the
+    credential against the endpoint (LLM_AUTH_INVALID / LLM_UNREACHABLE).
     All secrets are redacted in terminal and JSON outputs.
     """
     # Build overrides from CLI flags
@@ -896,9 +940,11 @@ def config_command(
         cli_overrides["max_retries"] = max_retries
 
     # Load base config
+    force_mock_llm_config = False
     try:
         base_cfg = load_config(config)
         llm_config_dict = base_cfg.llm.model_dump() if hasattr(base_cfg, "llm") else {}
+        force_mock_llm_config = bool(getattr(base_cfg.llm, "force_mock_llm", False))
     except Exception:
         llm_config_dict = {}
 
@@ -907,8 +953,15 @@ def config_command(
         config=llm_config_dict, cli_overrides=cli_overrides
     )
 
+    from repo_wiki.llm.qoder_like_provider import env_force_mock_llm
+
     # Run diagnostics
-    diagnostics = run_llm_diagnostics(config=resolved_config, json_output=ci)
+    diagnostics = run_llm_diagnostics(
+        config=resolved_config,
+        json_output=ci,
+        probe=probe,
+        force_mock=env_force_mock_llm() or force_mock_llm_config,
+    )
 
     if ci:
         print(format_diagnostics_json(diagnostics))
@@ -925,7 +978,7 @@ def _run_with_service(
     config: Path | None,
     eval_profile: Any = None,
     run_id: str | None = None,
-) -> None:
+) -> Any:
     try:
         cfg = load_config(config)
         service = RepoWikiService(cfg)
@@ -935,6 +988,7 @@ def _run_with_service(
             result = getattr(service, action)()
         info(f"{action} completed")
         print(json.dumps(result, ensure_ascii=False, indent=2))
+        return result
     except RepoWikiError as exc:
         error(f"{exc.category.value}: {exc.message}")
         if exc.details:
@@ -1226,6 +1280,8 @@ def _resolve_verify_root(project_root: Path, output: str | None) -> Path:
     if not output:
         return project_root
     raw = Path(output)
+    if not raw.is_absolute() and not raw.exists() and (project_root / raw).exists():
+        raw = project_root / raw
     if raw.exists():
         resolved = raw.resolve()
         if (resolved / "manifest.json").is_file():
@@ -1382,6 +1438,23 @@ def _count_markdown_pages(root: Path) -> int:
     return len(list(root.rglob("*.md"))) if root.exists() else 0
 
 
+def _resolve_compare_content_root(root: Path) -> Path:
+    """Return the long-form content root for CLI comparison metrics.
+
+    A qoder-like run also contains ``repowiki/knowledge/zh`` cards.  They are
+    distinct artifacts and must not inflate long-form parity counts.
+    """
+    candidates = (
+        root,
+        root / "repowiki" / "zh" / "content",
+        root / "content",
+    )
+    for candidate in candidates:
+        if candidate.is_dir() and candidate.name == "content":
+            return candidate
+    return root
+
+
 def _compute_chinese_directory_depth(target: Path, baseline: Path) -> dict[str, Any]:
     def calc(root: Path) -> int:
         max_depth = 0
@@ -1493,9 +1566,12 @@ def _compute_file_line_citation_coverage(root: Path) -> dict[str, Any]:
 
 
 def _compute_llm_generation_coverage(target: Path) -> dict[str, Any]:
-    manifest_path = (
-        target.parent / "manifest.json" if target.name == "content" else target / "manifest.json"
-    )
+    manifest_path = target / "manifest.json"
+    if target.name == "content":
+        manifest_path = next(
+            (parent / "manifest.json" for parent in target.parents if (parent / "manifest.json").is_file()),
+            manifest_path,
+        )
     if not manifest_path.exists():
         return {"coverage": None, "status": "missing", "manifest": None}
     try:
@@ -1625,6 +1701,9 @@ def _render_compare_markdown(report: dict[str, Any]) -> str:
     toc = m.get("toc_coverage", {})
     citation = m.get("citation_coverage", {})
     fl = m.get("file_line_reference_coverage", {})
+    link_form = m.get("link_form_coverage", {})
+    line_anchor = m.get("line_anchor_coverage", {})
+    section_source = m.get("section_source_coverage", {})
     mermaid = m.get("mermaid_coverage", {})
     prose = m.get("prose_list_ratio", {})
     api = m.get("api_aggregation_quality", {})
@@ -1652,6 +1731,9 @@ def _render_compare_markdown(report: dict[str, Any]) -> str:
         f"| TOC 覆盖 | {toc.get('score')} | - | status={toc.get('status')} |",
         f"| citation 覆盖 | {citation.get('score')} | - | status={citation.get('status')} |",
         f"| file/line 引用覆盖 | {fl.get('coverage')} | - | pages={fl.get('pages_with_file_line_refs')}/{fl.get('total_pages')} |",
+        f"| file:// 链接覆盖（粒度） | {link_form.get('score')} | - | status={link_form.get('status')} threshold={link_form.get('threshold')} |",
+        f"| #L 行号锚点覆盖（粒度） | {line_anchor.get('score')} | - | status={line_anchor.get('status')} threshold={line_anchor.get('threshold')} |",
+        f"| 章节来源覆盖（粒度） | {section_source.get('score')} | - | status={section_source.get('status')} threshold={section_source.get('threshold')} |",
         f"| Mermaid 覆盖 | {mermaid.get('score')} | - | status={mermaid.get('status')} |",
         f"| prose/list ratio | {prose.get('score')} | - | status={prose.get('status')} |",
         f"| API 聚合质量 | {api.get('score')} | - | status={api.get('status')} |",

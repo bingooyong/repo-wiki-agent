@@ -37,6 +37,8 @@ repo-wiki release-publish --output .repo-agent-eval
 
 插件在目标仓库看到 READY + `navigation_tree` 后才展示侧栏。未 `release-publish` 时可能显示无 Wiki。
 
+术语边界固定为以下四层：`run` 是生成过程产物，`strict verify` 用于判定候选是否通过质量门禁，`release` 是 READY 稳定发布面，`plugin` 只读取 `.repo-agent-eval/repowiki/zh/manifest.json` 及其已发布内容和元数据。插件不会回退扫描 run 目录或 `docs/`。
+
 ## 下一步
 
 - 现行规划：`docs/plans/current-roadmap.md`

@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 # Public schema version for serialized metric registry (bump when definitions change).
-PARITY_METRIC_SCHEMA_VERSION = "1.0.0"
+PARITY_METRIC_SCHEMA_VERSION = "1.1.0"
 
 
 # =============================================================================
@@ -236,6 +236,50 @@ PARITY_METRICS: dict[str, ParityMetricDefinition] = {
         weight=0.07,
     ),
 }
+
+# Citation granularity metrics (evidence-citation-gate, design D6): presence-only
+# citation metrics must not alone represent citation quality. Rebalance existing
+# weights so the registry still sums to 1.0 after the three MAJOR metrics join.
+for _definition in PARITY_METRICS.values():
+    _definition.weight = round(_definition.weight * 0.85, 6)
+
+PARITY_METRICS.update(
+    {
+        "link_form_coverage": ParityMetricDefinition(
+            name="link_form_coverage",
+            category=MetricCategory.CONTENT,
+            severity=MetricSeverity.MAJOR,
+            description="Fraction of pages with at least one file:// citation link",
+            unit=MetricUnit.FRACTION,
+            threshold=0.90,
+            threshold_compare="measured_value",
+            weight=0.05,
+        ),
+        "line_anchor_coverage": ParityMetricDefinition(
+            name="line_anchor_coverage",
+            category=MetricCategory.CONTENT,
+            severity=MetricSeverity.MAJOR,
+            description="Fraction of pages with at least one #L line-range anchor",
+            unit=MetricUnit.FRACTION,
+            threshold=0.90,
+            threshold_compare="measured_value",
+            weight=0.05,
+        ),
+        "section_source_coverage": ParityMetricDefinition(
+            name="section_source_coverage",
+            category=MetricCategory.CONTENT,
+            severity=MetricSeverity.MAJOR,
+            description=(
+                "Fraction of pages with at least one 章节来源 source block carrying links "
+                "(label variants normalized)"
+            ),
+            unit=MetricUnit.FRACTION,
+            threshold=0.90,
+            threshold_compare="measured_value",
+            weight=0.05,
+        ),
+    }
+)
 
 
 def export_metric_schema(
@@ -495,6 +539,10 @@ class ParityMetricExtractor:
         # Data model aggregation
         report.add_metric(self._measure_data_model_aggregation())
 
+        # Citation granularity (link form / line anchors / section sources)
+        for result in self._measure_citation_granularity():
+            report.add_metric(result)
+
         report.compute_summary()
         return report
 
@@ -614,6 +662,10 @@ class ParityMetricExtractor:
                 links = re.findall(r"\[([^\]]+)\]\(([^)]+)\)", content)
                 for _, path in links:
                     if path.startswith("#") or path.startswith("http"):
+                        continue
+                    # file:// citation links are repo-root-relative and validated by
+                    # the citation granularity/target gates, not page-relative resolution.
+                    if path.startswith("file://"):
                         continue
                     # Resolve relative to md_file
                     ref_path = (md_file.parent / path).resolve()
@@ -986,21 +1038,79 @@ class ParityMetricExtractor:
             else [f"Only {aggregated_count}/{len(dm_files)} data model pages are aggregated"],
         )
 
+    def _measure_citation_granularity(self) -> list[MetricResult]:
+        """Measure granularity coverages via the shared citation_stats source (D1/D6)."""
+        from repo_wiki.evidence.citation_metrics import (
+            citation_stats,
+            granularity_coverages,
+            page_is_covered,
+        )
+
+        names = (
+            ("link_form_coverage", "link_form"),
+            ("line_anchor_coverage", "line_anchor"),
+            ("section_source_coverage", "section_source"),
+        )
+        content_dir = self._find_content_dir()
+        if not content_dir:
+            return [self._fail_result(name, "No content directory found") for name, _ in names]
+
+        md_files = list(content_dir.rglob("*.md"))
+        covered = {key: 0 for _, key in names}
+        per_page = []
+        for f in md_files:
+            try:
+                content = f.read_text(encoding="utf-8")
+            except Exception:
+                continue
+            stats = citation_stats(content)
+            per_page.append(stats)
+            flags = page_is_covered(stats)
+            for _, key in names:
+                if flags[key]:
+                    covered[key] += 1
+
+        results: list[MetricResult] = []
+        coverages = granularity_coverages(per_page)
+        section_count = sum(stats["eligible_section_count"] for stats in per_page)
+        for name, key in names:
+            score = covered[key] / len(md_files) if md_files else 0.0
+            details = {"covered_pages": covered[key], "total_pages": len(md_files)}
+            if key == "section_source" and section_count:
+                score = coverages[name]
+                details = {
+                    "covered_sections": sum(stats["sourced_section_count"] for stats in per_page),
+                    "total_sections": section_count,
+                }
+            defn = PARITY_METRICS[name]
+            results.append(
+                MetricResult(
+                    metric_name=name,
+                    status=self._status_for_definition(defn, score, score),
+                    score=score,
+                    measured_value=score,
+                    threshold=defn.threshold,
+                    severity=defn.severity,
+                    category=defn.category,
+                    details=details,
+                    gaps=[] if score >= defn.threshold else [f"{score:.1%} coverage for {name}"],
+                )
+            )
+        return results
+
     def _find_content_dir(self) -> Path | None:
-        """Find the content directory in the root."""
+        """Find the long-form content directory without falling into knowledge cards."""
         if self.root.exists() and self.root.is_dir() and self.root.name == "content":
             return self.root
         # Check common locations
         candidates = [
             self.root / "content",
+            self.root / "repowiki" / "zh" / "content",
             self.root / ".repo-agent-eval" / "content",
         ]
         for c in candidates:
-            if c.exists():
+            if c.is_dir():
                 return c
-        # Fallback: first directory with .md files
-        for f in self.root.rglob("*.md"):
-            return f.parent
         return None
 
     def _slug_from_path(self, path: Path) -> str | None:

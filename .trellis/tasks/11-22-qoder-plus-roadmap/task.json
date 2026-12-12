@@ -2,8 +2,8 @@
   "id": "qoder-plus-roadmap",
   "name": "qoder-plus-roadmap",
   "title": "Qoder-plus 迭代总线：事实纯度、知识卡契约与发布闭环",
-  "description": "以 ai-testing Qoder Wiki 为只读基线，串联事实源净化、证据门禁、知识卡输出契约、IA 质量、IDE 发布闭环、增量降本与多仓库真实验收八个工作流。",
-  "status": "planning",
+  "description": "以 ai-testing Qoder Wiki 为只读基线，串联事实源净化、证据门禁、知识卡输出契约、IA 质量、IDE 发布闭环、增量降本与多仓库真实验收九个工作流。",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -26,7 +26,8 @@
     "11-22-ia-page-quality",
     "11-22-ide-release-ux",
     "11-22-incremental-llm-cache",
-    "11-22-multi-repo-acceptance"
+    "11-22-multi-repo-acceptance",
+    "11-23-llm-preflight-fallback-gate"
   ],
   "parent": null,
   "relatedFiles": [],

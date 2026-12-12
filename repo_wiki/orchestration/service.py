@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.resources
 import json
 import math
@@ -33,7 +34,7 @@ from repo_wiki.orchestration.runtime_store import (
 )
 from repo_wiki.retrieval.service import RetrievalService
 from repo_wiki.scanner.artifacts import has_frontend_wiki_surface, write_source_of_truth
-from repo_wiki.scanner.repository_scanner import RepositoryScanner
+from repo_wiki.scanner.repository_scanner import RepositoryScanner, ScannedFile
 from repo_wiki.verifier.service import VerifierService
 
 if TYPE_CHECKING:
@@ -409,15 +410,23 @@ class RepoWikiService:
                 {"root": str(self.root)},
             )
 
+        # Preflight before scan/plan/compose: a bad endpoint, credential or proxy env
+        # must abort here, not after every page has been written as fallback.
+        output_dir = eval_profile.get_run_dir(run_id)
+        warm_cache = self._resolve_composer_cache_path(output_dir).is_file()
+        llm_bundle, preflight = self._preflight_qoder_like_llm(probe=not warm_cache)
+
         target_head_before = get_git_commit_full(self.root)
         target_git_commit, target_revision_source = resolve_revision_with_fallback(self.root)
-        target_dirty = is_git_dirty(self.root)
+        target_dirty = is_git_dirty(self.root, isolated_output=Path(eval_profile.root))
         info(f"qoder-like generation started run_id={run_id} root={self.root}")
 
         info("stage scan started")
         stage.start("scan")
         scanner = RepositoryScanner(self.config)
-        snapshot = scanner.scan()
+        snapshot, scanned_files = scanner.scan_with_files()
+        source_hashes = {item.path.as_posix(): hashlib.sha256(item.text.encode()).hexdigest()
+                         for item in scanned_files}
         stage.stop("scan")
         info(
             "stage scan completed "
@@ -435,7 +444,7 @@ class RepoWikiService:
 
         info("stage evidence started")
         stage.start("evidence")
-        evidence_spans = self._extract_evidence_spans()
+        evidence_spans = self._extract_evidence_spans(scanned_files)
         evidence_bindings = self._bind_evidence_to_plan(plan, evidence_spans)
         stage.stop("evidence")
         info(
@@ -446,7 +455,9 @@ class RepoWikiService:
 
         info("stage compose started")
         stage.start("compose")
-        writer = ContentLayoutWriter(profile=eval_profile, run_id=run_id)
+        writer = ContentLayoutWriter(
+            profile=eval_profile, run_id=run_id, plan=plan, source_root=self.root
+        )
         output_dir = writer.run_dir
         content_dir = writer.content_dir
         composition = asyncio.run(
@@ -455,6 +466,9 @@ class RepoWikiService:
                 evidence_bindings=evidence_bindings,
                 snapshot=snapshot,
                 output_dir=output_dir,
+                llm_bundle=llm_bundle,
+                preflight=preflight,
+                source_hashes=source_hashes,
             )
         )
         stage.stop("compose")
@@ -484,15 +498,73 @@ class RepoWikiService:
             selected_paths = plan_md_paths
         else:
             selected_paths = overlap
+        from repo_wiki.orchestration.generation_invalidation import incremental_run_report
+        from repo_wiki.orchestration.latest_run_selector import discover_runs
+
+        prior = [
+            (rid, directory, data)
+            for rid, directory, data in discover_runs(Path(eval_profile.root))
+            if data.get("target_repo") == str(self.root) and data.get("profile") == eval_profile.name
+        ]
+        baseline = max(prior, key=lambda item: (item[1] == output_dir, item[0]), default=None)
+        previous_pages: dict[str, Path] = {}
+        previous = baseline[2] if baseline else {}
+        if baseline:
+            old_content = eval_profile.get_content_dir(baseline[1].name).resolve()
+            for item in previous.get("stats", {}).get("content_layout", {}).get("path_mappings", []):
+                path = (old_content / item["relative_path"]).resolve()
+                if path.is_relative_to(old_content):
+                    previous_pages[item["source_path"]] = path
         written_content, content_stats = writer.write_markdown_pages(
             composition["pages"],
             selected_source_paths=selected_paths,
+            previous_pages=previous_pages,
         )
         navigation_tree = build_navigation_tree(written_content, content_dir)
-        page_registry = writer.build_page_registry(written_content)
+        from repo_wiki.evidence.ranking import _evidence_roots_for_non_service_page
+
+        page_registry = self._attach_page_generation_modes(
+            writer.build_page_registry(written_content),
+            composition=composition,
+            content_stats=content_stats,
+            workspace_root=self.root,
+            evidence_roots_by_source={
+                page.output_path: _evidence_roots_for_non_service_page(page)
+                for page in plan.pages
+            },
+            evidence_spans_by_source={
+                page.output_path: [
+                    {
+                        "path": candidate.span.file_path,
+                        "line_start": candidate.span.line_start,
+                        "line_end": candidate.span.line_end,
+                    }
+                    for candidate in evidence_bindings[page.page_id].candidates
+                ]
+                for page in plan.pages
+                if page.page_id in evidence_bindings
+            },
+        )
         stage.stop("content")
         info(
             f"stage content completed files={len(written_content)} elapsed={stage.timings.get('content')}s"
+        )
+
+        stage.start("knowledge")
+        from repo_wiki.knowledge_cards import export_knowledge_cards
+
+        knowledge_result = export_knowledge_cards(
+            self.root,
+            snapshot,
+            scanned_files,
+            output_dir,
+            commit=target_git_commit,
+        )
+        stage.stop("knowledge")
+        info(
+            "stage knowledge completed "
+            f"modules={knowledge_result['module_count']} cards={knowledge_result['card_count']} "
+            f"elapsed={stage.timings.get('knowledge')}s"
         )
 
         info("stage manifest started")
@@ -501,6 +573,18 @@ class RepoWikiService:
         reports_dir = output_dir / "reports"
         repowiki_meta_dir.mkdir(parents=True, exist_ok=True)
         reports_dir.mkdir(parents=True, exist_ok=True)
+        incremental = incremental_run_report(self.root, previous, source_hashes, composition)
+        from repo_wiki.orchestration.generation_invalidation import finalize_knowledge_card_cache
+
+        card_cache = finalize_knowledge_card_cache(
+            output_dir, baseline[1] if baseline else None, source_hashes,
+            self._resolve_composer_cache_path(output_dir), self.root,
+        )
+        if card_cache is not None:
+            incremental["knowledge_cards"] = card_cache
+        from repo_wiki.generator.io import write_json
+
+        write_json(reports_dir / "incremental-update.json", incremental)
         navigation_json = repowiki_meta_dir / "navigation.json"
         navigation_json.write_text(
             json.dumps(
@@ -508,6 +592,7 @@ class RepoWikiService:
                     "schema_version": "repo_agent.navigation/1.0",
                     "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     "navigation_tree": navigation_tree,
+                    "reading_paths": content_stats["reading_paths"],
                     "taxonomy_version": "qoder-like-zh/1.0",
                 },
                 ensure_ascii=False,
@@ -532,6 +617,7 @@ class RepoWikiService:
             failed_pages=composition["failed_pages"],
             quality_warnings=composition["quality_warnings"],
             llm_summary=composition["llm"],
+            manifest_page_registry=page_registry,
         )
         conflict_artifact_paths = write_generation_conflict_artifacts(
             config=self.config,
@@ -539,6 +625,29 @@ class RepoWikiService:
             meta_dir=repowiki_meta_dir,
             reports_dir=reports_dir,
             persist_scanner_cache=False,
+        )
+        from repo_wiki.orchestration.hallucination_risk import build_quality_summary
+
+        # Hallucination-risk summary: composer confidence signals + the citation
+        # measurements already attached to the final written pages (no second parse).
+        # Verification has not run yet at manifest time, so HARD citation codes are
+        # empty here; the publisher re-checks them from the strict verify reports.
+        quality_summary = build_quality_summary(
+            page_registry=page_registry,
+            page_metadata=composition["page_metadata"],
+            failed_pages=composition["failed_pages"],
+            workspace_root=self.root,
+        )
+        info(
+            "hallucination risk summary "
+            f"level={quality_summary['hallucination_risk']} "
+            f"pages={quality_summary['page_count']} "
+            f"low_confidence={quality_summary['low_confidence_page_count']} "
+            f"uncertainty={quality_summary['uncertainty_page_count']} "
+            f"rejected={quality_summary['rejected_page_count']} "
+            f"scratch={quality_summary['scratch_target_count']} "
+            f"out_of_bounds={quality_summary['out_of_bounds_target_count']} "
+            f"missing={quality_summary['missing_target_count']}"
         )
         manifest = generate_manifest(
             run_id=run_id,
@@ -550,6 +659,8 @@ class RepoWikiService:
                 "content_files": written_content,
                 "content_file_count": len(written_content),
                 "content_layout": content_stats,
+                "source_hashes": source_hashes,
+                "incremental": incremental,
                 "evidence_spans": len(evidence_spans),
                 "failed_pages": composition["failed_pages"],
                 "quality_warnings": composition["quality_warnings"],
@@ -559,6 +670,7 @@ class RepoWikiService:
                 "isolated": True,
                 "quality_artifacts": quality_artifact_paths,
                 "conflict_artifacts": conflict_artifact_paths,
+                "knowledge_cards": knowledge_result,
             },
             metadata={
                 "generation_mode": "isolated-qoder-like-llm-composer",
@@ -567,7 +679,19 @@ class RepoWikiService:
                 "repository_identity": plan.repository_identity.model_dump()
                 if plan.repository_identity
                 else None,
+                "effective_provider": composition["llm"].get("effective_provider"),
+                "llm_mode": composition["llm"].get("mode"),
+                "mock_reason": composition["llm"].get("mock_reason"),
+                "is_mock_run": composition["llm"].get("mode") == "mock",
+                "preflight_status": preflight.status,
+                "preflight_reason_code": preflight.reason_code,
+                "llm_success_ratio": composition["llm"].get("llm_success_ratio"),
+                "min_llm_success_ratio": self._resolve_min_llm_success_ratio(),
+                "knowledge_index": "repowiki/knowledge/zh/_index.yaml",
+                "citation_provenance_version": 1,
             },
+            min_llm_success_ratio=self._resolve_min_llm_success_ratio(),
+            quality_summary=quality_summary,
             navigation_tree=navigation_tree,
             page_registry=page_registry,
             target_git_commit=target_git_commit,
@@ -580,6 +704,7 @@ class RepoWikiService:
             content_root=str(content_dir),
             runtime_root=str(output_dir / "runtime"),
         )
+        manifest.version = "1.2"
         manifest_path = write_manifest(manifest, output_dir)
         stage.stop("manifest")
         info(
@@ -597,12 +722,14 @@ class RepoWikiService:
                 "run_id": run_id,
                 "written_files": written_content,
                 "content_root": str(content_dir),
+                "incremental": incremental,
                 "planned_pages": len(plan.pages),
                 "cache_hits": composition["cache_hits"],
                 "cache_misses": composition["cache_misses"],
                 "llm": composition["llm"],
                 "failed_pages": composition["failed_pages"],
                 "isolated": True,
+                "knowledge_cards": knowledge_result,
             },
             "manifest_path": str(manifest_path),
             "timings": stage.timings,
@@ -636,32 +763,33 @@ class RepoWikiService:
     ) -> Any:
         from repo_wiki.planner.llm_planner import _RebuildPlanner
         from repo_wiki.planner.schema import (
+            DEFAULT_READING_PATHS,
+            STABLE_IA_ROOTS,
             GenerationMode,
             SourceRequirement,
             WikiPagePlan,
-            WikiTaxonomyCategory,
         )
 
-        pages = list(plan.pages)
+        pages = []
+        legacy_id = "troubleshooting-maintenance-overview"
+        current_id = "troubleshooting-overview"
+        has_current = any(page.page_id == current_id for page in plan.pages)
+        for page in plan.pages:
+            if page.page_id == legacy_id:
+                if has_current:
+                    continue
+                page = page.model_copy(update={
+                    "page_id": current_id,
+                    "output_path": self._qoder_output_path_for(page.category, current_id),
+                })
+            if page.parent == legacy_id:
+                page = page.model_copy(update={"parent": current_id})
+            pages.append(page)
         pages = self._filter_qoder_like_pages(pages)
         page_ids = {p.page_id for p in pages}
 
-        required_roots: list[tuple[Any, str, str]] = [
-            (WikiTaxonomyCategory.PROJECT_OVERVIEW, "project-overview", "项目概述"),
-            (WikiTaxonomyCategory.ARCHITECTURE_DESIGN, "architecture-overview", "架构设计"),
-            (WikiTaxonomyCategory.CORE_SERVICES, "core-services-index", "核心服务"),
-            (WikiTaxonomyCategory.PYTHON_SERVICES, "python-services-index", "Python服务"),
-            (WikiTaxonomyCategory.FRONTEND_APPLICATIONS, "frontend-applications-index", "前端应用"),
-            (WikiTaxonomyCategory.DATA_MODELS, "data-models-overview", "数据模型"),
-            (WikiTaxonomyCategory.API_REFERENCE, "api-overview", "API参考"),
-            (WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS, "deployment-overview", "部署运维"),
-            (WikiTaxonomyCategory.DEVELOPMENT_GUIDE, "development-guide", "开发指南"),
-            (WikiTaxonomyCategory.SECURITY_COMPLIANCE, "security-overview", "安全合规"),
-            (
-                WikiTaxonomyCategory.TROUBLESHOOTING,
-                "troubleshooting-maintenance-overview",
-                "故障排除与维护",
-            ),
+        required_roots = [
+            (category, page_id, title) for page_id, title, category in STABLE_IA_ROOTS
         ]
         if not has_frontend_wiki_surface(getattr(snapshot, "modules", None)):
             required_roots = [
@@ -712,6 +840,9 @@ class RepoWikiService:
         max_pages = self._resolve_qoder_like_max_pages()
         if len(pages) > max_pages:
             required_page_ids = {row[1] for row in required_roots}
+            required_page_ids.update(
+                step for route in DEFAULT_READING_PATHS for step in route.page_ids
+            )
             pages = self._cap_qoder_like_pages(
                 pages=pages,
                 required_page_ids=required_page_ids,
@@ -774,6 +905,8 @@ class RepoWikiService:
         selected_ids: set[str] = set()
 
         for page in sorted(pages, key=lambda p: (p.sort_order, p.title)):
+            if len(selected) == max_pages:
+                break
             if page.page_id in required_page_ids and page.page_id not in selected_ids:
                 selected.append(page)
                 selected_ids.add(page.page_id)
@@ -846,6 +979,20 @@ class RepoWikiService:
                 pass
         return self._clamp_qoder_page_budget(self.config.qoder_like.max_pages)
 
+    def _resolve_min_llm_success_ratio(self) -> float:
+        """READY gate floor for real-LLM page share. Env overrides YAML ``qoder_like``."""
+        import os
+
+        raw = os.environ.get("REPO_WIKI_QODER_LIKE_MIN_LLM_SUCCESS_RATIO")
+        if raw:
+            try:
+                value = float(raw)
+            except ValueError:
+                value = self.config.qoder_like.min_llm_success_ratio
+            if 0.0 <= value <= 1.0:
+                return value
+        return self.config.qoder_like.min_llm_success_ratio
+
     def _qoder_output_path_for(self, category: Any, page_id: str) -> str:
         from repo_wiki.planner.schema import WikiTaxonomyCategory
 
@@ -859,126 +1006,48 @@ class RepoWikiService:
             WikiTaxonomyCategory.API_REFERENCE: "docs/pages/api",
             WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS: "docs/pages/deployment",
             WikiTaxonomyCategory.DEVELOPMENT_GUIDE: "docs/pages/development",
+            WikiTaxonomyCategory.TESTING_QUALITY: "docs/pages/quality",
             WikiTaxonomyCategory.SECURITY_COMPLIANCE: "docs/pages/security",
             WikiTaxonomyCategory.TROUBLESHOOTING: "docs/pages/troubleshooting",
         }
         base = category_paths.get(category, "docs/pages")
         return f"{base}/{page_id}.md"
 
-    def _extract_evidence_spans(self) -> list[EvidenceSpanRecord]:
-        """Extract source spans for composer evidence without writing runtime state."""
-        import os
-
+    def _extract_evidence_spans(
+        self, scanned_files: list[ScannedFile] | None = None
+    ) -> list[EvidenceSpanRecord]:
+        """Build composer evidence from the same sanitized inputs as the source inventory."""
         from repo_wiki.orchestration.runtime_store import EvidenceSpanRecord
-        from repo_wiki.scanner.docs_scanner import (
-            is_eval_or_agent_instruction_doc,
-            is_init_generated_doc,
-        )
+        from repo_wiki.scanner.docs_scanner import is_product_citation_source
         from repo_wiki.scanner.source_spans import SourceSpanExtractor
 
+        files = scanned_files if scanned_files is not None else list(
+            RepositoryScanner(self.config).iter_scanned_files()
+        )
         extractor = SourceSpanExtractor()
         spans: list[EvidenceSpanRecord] = []
-        denied_dirs = set(self.config.security.deny_dirs) | {
-            ".repo-agent-eval",
-            ".qoder",
-            ".repo-wiki",
-            ".git",
-            ".gradle",
-            ".idea",
-            "target",
-            "out",
-            ".artifact-venv",
-            ".m2-temp",
-            ".pytest_cache",
-            ".ruff_cache",
-            ".playwright-mcp",
-            "playwright-report",
-            "test-results",
-            "result",
-            "output",
-            "logs",
-            "log",
-        }
-        max_size = self.config.security.max_file_size_kb * 1024
-        max_spans = 3000
+        # Reserve evidence for product code before large documentation and test trees.
+        def priority(item: ScannedFile) -> tuple[bool, bool, str]:
+            path = item.path
+            return (
+                any(p in {"tests", "test", "fixtures"} for p in path.parts),
+                path.suffix.lower() in {".md", ".rst"},
+                path.as_posix(),
+            )
 
-        for dirpath, dirnames, filenames in os.walk(
-            self.root, followlinks=self.config.scan.follow_symlinks
-        ):
-            if len(spans) >= max_spans:
-                break
-            current_dir = Path(dirpath)
-            try:
-                current_rel = current_dir.relative_to(self.root)
-            except ValueError:
+        for item in sorted(files, key=priority):
+            if not is_product_citation_source(item.path.as_posix(), item.text):
                 continue
-
-            dirnames[:] = [
-                dirname
-                for dirname in sorted(dirnames)
-                if not self._should_prune_evidence_dir(current_rel / dirname, denied_dirs)
-            ]
-
-            for filename in sorted(filenames):
-                if len(spans) >= max_spans:
-                    break
-                path = current_dir / filename
-                if not path.is_file():
-                    continue
-                try:
-                    relative = path.relative_to(self.root)
-                except ValueError:
-                    continue
-                if any(part in denied_dirs for part in relative.parts):
-                    continue
-                if self._matches_project_exclude(relative):
-                    continue
-                rel = relative.as_posix()
-                if is_eval_or_agent_instruction_doc(rel):
-                    continue
-                if path.stat().st_size > max_size:
-                    continue
-
-                try:
-                    content = path.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
-                    continue
-                if is_init_generated_doc(rel, content):
-                    continue
-
-                for span in extractor.extract_from_file(relative, content):
-                    lines = content.splitlines()
-                    snippet = "\n".join(lines[max(span.line_start - 1, 0) : span.line_end])
-                    spans.append(
-                        EvidenceSpanRecord(
-                            digest=span.digest,
-                            file_path=span.file,
-                            line_start=span.line_start,
-                            line_end=span.line_end,
-                            language=span.language,
-                            symbol=span.symbol,
-                            span_text=snippet,
-                            confidence=1.0,
-                        )
-                    )
-
+            lines = item.text.splitlines()
+            for span in extractor.extract_from_file(item.path, item.text):
+                spans.append(EvidenceSpanRecord(
+                    digest=span.digest, file_path=span.file, line_start=span.line_start,
+                    line_end=span.line_end, language=span.language, symbol=span.symbol,
+                    span_text="\n".join(lines[span.line_start - 1:span.line_end]), confidence=1.0,
+                ))
+                if len(spans) == 3000:
+                    return spans
         return spans
-
-    def _should_prune_evidence_dir(self, relative_path: Path, denied_dirs: set[str]) -> bool:
-        rel = relative_path.as_posix()
-        if rel in {"", "."}:
-            return False
-        if any(part in denied_dirs for part in relative_path.parts):
-            return True
-        if self._matches_project_exclude(relative_path):
-            return True
-        return False
-
-    def _matches_project_exclude(self, relative_path: Path) -> bool:
-        import fnmatch
-
-        rel = relative_path.as_posix()
-        return any(fnmatch.fnmatch(rel, pattern) for pattern in self.config.project.exclude)
 
     def _bind_evidence_to_plan(
         self,
@@ -986,35 +1055,18 @@ class RepoWikiService:
         evidence_spans: list[EvidenceSpanRecord],
     ) -> dict[str, PageEvidenceBinding]:
         from repo_wiki.evidence.ranking import (
-            EvidenceCandidate,
             PageEvidenceBinding,
-            filter_ranked_candidates_by_ownership,
             rank_evidence_for_page,
         )
 
         bindings: dict[str, PageEvidenceBinding] = {}
         for page in plan.pages:
             candidates = rank_evidence_for_page(page, evidence_spans)
-            candidates = filter_ranked_candidates_by_ownership(page, candidates)
-            if not candidates and evidence_spans:
-                fallback = []
-                for idx, span in enumerate(evidence_spans[:5]):
-                    evidence_id = getattr(span, "id", None)
-                    fallback.append(
-                        EvidenceCandidate(
-                            evidence_id=evidence_id if evidence_id is not None else idx,
-                            span=span,
-                            score=0.1,
-                            match_signals=["fallback"],
-                            citation_order=idx,
-                        )
-                    )
-                candidates = filter_ranked_candidates_by_ownership(page, fallback)
             bindings[page.page_id] = PageEvidenceBinding(
                 page_id=page.page_id,
                 doc_type=page.category.value,
                 candidates=candidates,
-                insufficient_evidence=len(candidates) == 0 and bool(evidence_spans),
+                insufficient_evidence=not candidates,
                 bound_count=len(candidates),
             )
         return bindings
@@ -1031,12 +1083,142 @@ class RepoWikiService:
             force_mock_llm_config=bool(self.config.llm.force_mock_llm),
         )
 
+    @staticmethod
+    def _attach_page_generation_modes(
+        page_registry: list[dict[str, Any]],
+        *,
+        composition: dict[str, Any],
+        content_stats: dict[str, Any],
+        workspace_root: str | Path | None = None,
+        evidence_roots_by_source: dict[str, list[str]] | None = None,
+        evidence_spans_by_source: dict[str, list[dict[str, object]]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Join composer per-page mode/reason onto manifest ``page_registry`` entries.
+
+        Downstream badges and release gates need to tell LLM prose from rule/fallback
+        prose per page, not just per run. ``cited_files`` / ``line_anchor_count`` /
+        ``section_source_count`` are measured from the final written markdown via
+        :func:`repo_wiki.evidence.citation_metrics.citation_stats` (design D6).
+        The same measurement supplies the invalid-target counts and the composer
+        confidence signals consumed by the manifest ``quality_summary``
+        (:mod:`repo_wiki.orchestration.hallucination_risk`), so citations are parsed once.
+        """
+        from repo_wiki.evidence.citation_metrics import citation_stats
+
+        meta_by_source = {
+            str(item.get("source_path")): item
+            for item in composition.get("page_metadata", [])
+            if isinstance(item, dict)
+        }
+        meta_by_relative: dict[str, dict[str, Any]] = {}
+        roots_by_relative: dict[str, list[str]] = {}
+        spans_by_relative: dict[str, list[dict[str, object]]] = {}
+        for mapping in content_stats.get("path_mappings", []):
+            if not isinstance(mapping, dict):
+                continue
+            source_path = str(mapping.get("source_path"))
+            relative_path = str(mapping.get("relative_path"))
+            meta = meta_by_source.get(source_path)
+            if meta is not None:
+                meta_by_relative[relative_path] = meta
+            if evidence_roots_by_source and source_path in evidence_roots_by_source:
+                roots_by_relative[relative_path] = list(evidence_roots_by_source[source_path])
+            if evidence_spans_by_source is not None:
+                spans_by_relative[relative_path] = evidence_spans_by_source.get(source_path, [])
+        for entry in page_registry:
+            meta = meta_by_relative.get(str(entry.get("path")))
+            entry["generation_mode"] = (
+                str(meta.get("generation_mode") or "UNIDENTIFIED") if meta else "UNIDENTIFIED"
+            )
+            entry["rejection_reason"] = (meta or {}).get("rejection_reason") or None
+            entry["page_id"] = (meta or {}).get("page_id") or None
+            entry["low_confidence"] = bool((meta or {}).get("low_confidence", False))
+            entry["uncertainty_reasons"] = list((meta or {}).get("uncertainty_reasons") or [])
+            stats: dict[str, Any] = {}
+            spans = spans_by_relative.get(str(entry.get("path")), [])
+            abs_path = entry.get("absolutePath")
+            if isinstance(abs_path, str) and abs_path:
+                try:
+                    markdown = Path(abs_path).read_text(encoding="utf-8", errors="ignore")
+                    stats = citation_stats(
+                        markdown,
+                        workspace_root,
+                        evidence_spans=spans if evidence_spans_by_source is not None else None,
+                    )
+                except OSError:
+                    stats = {}
+            entry["cited_files"] = list(stats.get("cited_files", []))
+            entry["line_anchor_count"] = int(stats.get("line_anchor_count", 0))
+            entry["section_source_count"] = int(stats.get("section_source_count", 0))
+            entry["eligible_section_count"] = int(stats.get("eligible_section_count", 0))
+            entry["sourced_section_count"] = int(stats.get("sourced_section_count", 0))
+            entry["section_source_pending_count"] = int(stats.get("section_source_pending_count", 0))
+            entry["scratch_target_count"] = len(stats.get("scratch_targets", []))
+            entry["out_of_bounds_target_count"] = len(stats.get("out_of_bounds_targets", []))
+            entry["missing_target_count"] = len(stats.get("missing_targets", []))
+            entry["evidence_roots"] = roots_by_relative.get(str(entry.get("path")), [])
+            if evidence_spans_by_source is not None:
+                entry["evidence_spans"] = spans
+            entry["mermaid_block_count"] = int(stats.get("mermaid_block_count", 0))
+            entry["sourced_diagram_count"] = int(stats.get("sourced_diagram_count", 0))
+        return page_registry
+
+    def _preflight_qoder_like_llm(
+        self, *, probe: bool = True, bundle: tuple[Any, LLMProviderConfig, dict[str, Any]] | None = None
+    ) -> tuple[tuple[Any, LLMProviderConfig, dict[str, Any]], Any]:
+        """Resolve the LLM bundle and preflight it *before* any compose work.
+
+        A protocol/credential/client-init failure aborts the run instead of burning
+        every page into fallback. Mock-forced runs are exempt from the probe.
+
+        Returns:
+            ``((provider, llm_config, llm_summary), PreflightResult)``
+
+        Raises:
+            RepoWikiError: CONFIG category, with a classified, secret-free reason.
+        """
+        from repo_wiki.llm.preflight import run_preflight
+
+        bundle = bundle or self._resolve_qoder_like_llm()
+        _provider, llm_config, llm_summary = bundle
+        force_mock = llm_summary.get("mode") == "mock"
+        result = run_preflight(llm_config, force_mock=force_mock, probe=probe)
+        info(
+            "llm preflight "
+            f"status={result.status} reason_code={result.reason_code or 'none'} "
+            f"effective_provider={result.effective_provider} probe={result.probe_attempted} "
+            f"http_status={result.http_status or 'n/a'}"
+        )
+        for warning in result.warnings:
+            info(f"llm preflight warning: {warning}")
+        if result.failed:
+            raise RepoWikiError(
+                f"LLM preflight failed ({result.reason_code}): {result.message}",
+                ErrorCategory.CONFIG,
+                {
+                    "reason_code": result.reason_code,
+                    "preflight_status": result.status,
+                    "effective_provider": result.effective_provider,
+                    "api_key_env": llm_config.api_key_env,
+                    "base_url": llm_config.base_url,
+                    "provider": llm_config.provider,
+                    "model": llm_config.model,
+                    "http_status": result.http_status,
+                    "hint": result.hint,
+                    "message": result.message,
+                },
+            )
+        return bundle, result
+
     async def _compose_qoder_like_pages(
         self,
         plan: Any,
         evidence_bindings: dict[str, PageEvidenceBinding],
         snapshot: Any,
         output_dir: Path,
+        llm_bundle: tuple[Any, LLMProviderConfig, dict[str, Any]] | None = None,
+        preflight: Any | None = None,
+        source_hashes: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         from repo_wiki.generator.composer import (
             ComposerContext,
@@ -1049,7 +1231,10 @@ class RepoWikiService:
             estimate_cost_from_tokens,
         )
 
-        provider, llm_config, llm_summary = self._resolve_qoder_like_llm()
+        provider, llm_config, llm_summary = llm_bundle or self._resolve_qoder_like_llm()
+        if preflight is not None:
+            llm_summary["preflight_status"] = preflight.status
+            llm_summary["preflight_reason_code"] = preflight.reason_code
         composer = create_composer(
             provider=provider,
             llm_config=llm_config,
@@ -1093,6 +1278,11 @@ class RepoWikiService:
         max_real_provider_calls = self._resolve_llm_max_real_calls()
         page_limit = self._resolve_llm_page_limit()
         pages_to_compose = plan.pages[:page_limit] if page_limit else plan.pages
+        from repo_wiki.orchestration.generation_invalidation import (
+            dependency_fingerprint,
+            page_dependency_files,
+        )
+        dependencies = page_dependency_files(plan.pages, evidence_bindings, snapshot, source_hashes or {})
         quality_warnings: list[dict[str, str]] = []
         target_mermaid_pages = max(1, math.ceil(len(pages_to_compose) * 0.3))
         compose_concurrency = self._resolve_llm_concurrency()
@@ -1130,9 +1320,12 @@ class RepoWikiService:
                 "page_id": page.page_id,
                 "source_path": page.output_path,
                 "generation_mode": "fallback",
+                "rejection_reason": reason,
                 "quality_state": "DEGRADED",
                 "evidence_count": int(getattr(binding, "bound_count", 0) or 0),
                 "reasons": [reason],
+                "low_confidence": bool(getattr(binding, "insufficient_evidence", False)),
+                "uncertainty_reasons": [],
             }
 
         def note_provider_failure() -> None:
@@ -1239,14 +1432,19 @@ class RepoWikiService:
                 cache,
                 page_id=page.page_id,
                 input_hash=job["input_hash"],
-                output_markdown=enriched,
+                output_markdown=output.markdown,
                 tokens_used=output.tokens_used,
                 model_name=llm_config.model,
                 doc_type=page.category.value,
                 cost_usd=estimate_cost_from_tokens(output.tokens_used, llm_config.model),
             )
             page_results[page_idx] = (page.output_path, enriched)
-            effective_mode = "llm" if llm_summary.get("mode") == "real" else "rule"
+            if llm_summary.get("mode") == "real":
+                effective_mode = "llm"
+            elif llm_summary.get("mode") == "mock":
+                effective_mode = "mock"
+            else:
+                effective_mode = "rule"
             reasons = []
             if llm_summary.get("mode") == "mock":
                 reasons.append(f"mock_llm:{llm_summary.get('mock_reason') or 'forced'}")
@@ -1254,19 +1452,29 @@ class RepoWikiService:
                 "page_id": page.page_id,
                 "source_path": page.output_path,
                 "generation_mode": effective_mode,
+                "rejection_reason": None,
                 "quality_state": "READY" if effective_mode == "llm" else "PASS",
                 "evidence_count": int(getattr(binding, "bound_count", 0) or 0),
                 "reasons": reasons,
+                "low_confidence": bool(
+                    output.low_confidence or getattr(binding, "insufficient_evidence", False)
+                ),
+                "uncertainty_reasons": list(output.uncertainty_reasons),
             }
 
         for page_idx, page in page_entries:
             binding = evidence_bindings.get(page.page_id)
             input_data = build_composer_input(page, binding, context)
+            input_data.rendered_prompt = composer.render_prompt(input_data)
             input_hash = compute_composer_input_hash(
                 input_data,
                 model_name=llm_config.model,
                 temperature=llm_config.temperature,
-                max_tokens=llm_config.max_tokens,
+                max_tokens=composer.request_max_tokens,
+                provider=json.dumps([llm_summary.get("mode"), llm_config.provider,
+                                     llm_summary.get("effective_provider"), llm_config.base_url]),
+                prompt=json.dumps([composer.system_prompt, input_data.rendered_prompt, llm_config.max_tokens]),
+                dependency_hash=dependency_fingerprint(dependencies[page.page_id], source_hashes or {}),
             )
             estimated_tokens += page.estimated_tokens or 1000
 
@@ -1287,10 +1495,13 @@ class RepoWikiService:
                 page_metadata_by_idx[page_idx] = {
                     "page_id": page.page_id,
                     "source_path": page.output_path,
-                    "generation_mode": "llm",
+                    "generation_mode": "mock" if llm_summary.get("mode") == "mock" else "llm",
+                    "rejection_reason": None,
                     "quality_state": "PASS",
                     "evidence_count": int(getattr(binding, "bound_count", 0) or 0),
                     "reasons": ["cache_hit"],
+                    "low_confidence": bool(getattr(binding, "insufficient_evidence", False)),
+                    "uncertainty_reasons": [],
                 }
                 continue
 
@@ -1313,7 +1524,6 @@ class RepoWikiService:
                 max_real_provider_calls is not None
                 and provider_attempt_count >= max_real_provider_calls
             ):
-                provider_disabled_after_failures = True
                 write_fallback(
                     page,
                     binding,
@@ -1410,6 +1620,13 @@ class RepoWikiService:
 
         cache_stats = cache.stats()
 
+        llm_success_page_count = sum(
+            1 for meta in page_metadata if meta.get("generation_mode") == "llm"
+        )
+        llm_success_ratio = (
+            round(llm_success_page_count / len(page_metadata), 4) if page_metadata else 0.0
+        )
+
         llm_summary.update(
             {
                 "estimated_tokens": estimated_tokens,
@@ -1434,6 +1651,8 @@ class RepoWikiService:
                 "composer_cache_path": str(cache_path),
                 "page_limit": page_limit,
                 "composed_page_count": len(pages),
+                "llm_success_page_count": llm_success_page_count,
+                "llm_success_ratio": llm_success_ratio,
                 "quality_warning_count": len(quality_warnings),
             }
         )
@@ -1443,6 +1662,7 @@ class RepoWikiService:
             "failed_pages": failed_pages,
             "quality_warnings": quality_warnings,
             "page_metadata": page_metadata,
+            "dependencies": dependencies,
             "cache_hits": cache_hits,
             "cache_misses": cache_misses,
             "skipped_pages": cache_stats.skipped_pages,
@@ -1698,7 +1918,6 @@ class RepoWikiService:
         add_mermaid: bool,
         composition_context: Any | None = None,
     ) -> str:
-        from repo_wiki.evidence.citation_renderer import CitationRenderer
         from repo_wiki.planner.schema import WikiTaxonomyCategory
 
         content = markdown.strip() or f"# {page.title}\n"
@@ -1711,14 +1930,6 @@ class RepoWikiService:
             for idx, heading in enumerate(h2_sections, 1):
                 toc_lines.append(f"{idx}. {heading}")
             content = "\n".join([content, "", *toc_lines]).strip()
-
-        if self._count_prose_chars(content) < 260:
-            content += (
-                "\n\n## 正文\n\n"
-                f"{page.title} 页面基于仓库扫描、页面规划与证据绑定结果生成。"
-                "本页重点解释该主题在当前仓库中的职责、上下游依赖和实现边界，"
-                "并通过源码行号引用维持可追溯性。"
-            )
 
         is_api_like_page = (
             page.category == WikiTaxonomyCategory.API_REFERENCE
@@ -1763,47 +1974,193 @@ class RepoWikiService:
         is_api_page = page.category == WikiTaxonomyCategory.API_REFERENCE
         is_data_model_page = page.category == WikiTaxonomyCategory.DATA_MODELS
         needs_er_mermaid = is_data_model_page and not self._content_has_er_mermaid(content)
-        needs_any_mermaid = (add_mermaid or is_api_page) and not self._content_has_mermaid_fence(
-            content
-        )
-        if needs_er_mermaid or needs_any_mermaid:
-            if is_api_like_page and not self._evidence_backed_api_endpoints(
-                page, composition_context
-            ):
-                rendered_blocks = []
-            else:
-                rendered_blocks = self._build_mermaid_blocks_from_planner(
-                    page=page,
-                    binding=binding,
-                    composition_context=composition_context,
-                )
+        needs_mermaid = (
+            add_mermaid or page.diagram_requirements["required"]
+        ) and not self._content_has_mermaid_fence(content)
+        if needs_er_mermaid or needs_mermaid:
+            endpoints = self._evidence_backed_api_endpoints(page, composition_context)
+            models = getattr(composition_context, "models", [])
+            has_diagram_evidence = bool(binding and binding.candidates)
+            if is_api_page:
+                has_diagram_evidence = bool(endpoints)
+            if is_data_model_page:
+                has_diagram_evidence = bool(models)
+            blocks = (
+                self._build_mermaid_blocks_from_planner(page, binding, composition_context)
+                if has_diagram_evidence
+                else []
+            )
             if needs_er_mermaid:
-                er_blocks = [block for block in rendered_blocks if "erdiagram" in block.lower()]
-                content += "\n\n## 架构图\n\n" + (
-                    "\n\n".join(er_blocks) if er_blocks else self._build_minimal_mermaid_block(page)
+                blocks = [block for block in blocks if "erdiagram" in block.lower()]
+            missing = (
+                "UNRESOLVED_API_FLOW：待确认调用链。"
+                if is_api_page
+                else "待确认：缺少绘图所需的源码证据。"
+            )
+            content += "\n\n## 架构图\n\n" + ("\n\n".join(blocks) if blocks else missing)
+
+        from repo_wiki.evidence.citation_renderer import (
+            PAGE_CITE_HEADING,
+            render_page_cite_block,
+        )
+
+        candidates = list(getattr(binding, "candidates", []) or []) if binding else []
+
+        # D2/D3: page-level cite becomes a file-level file:// link list.
+        if candidates and PAGE_CITE_HEADING not in content:
+            page_cite = render_page_cite_block(
+                [candidate.span.file_path for candidate in candidates[:6]]
+            )
+            if page_cite:
+                content += "\n\n## 源码引用\n\n" + page_cite + "\n"
+
+        # D3: per-H2 章节来源 and per-mermaid 图表来源 (conservative; 待确认 when unmatched).
+        content = self._append_section_sources(content, candidates)
+        content = self._append_diagram_sources(content, candidates)
+
+        if binding is not None and getattr(binding, "insufficient_evidence", False):
+            if "## 证据状态" not in content:
+                content += (
+                    "\n\n## 证据状态\n\n"
+                    "<!-- repo-wiki:low-confidence -->\n"
+                    "待确认：本页证据不足（insufficient_evidence），未能绑定足够的源码证据；"
+                    "正文中的实现细节均不得视为已验证事实，需补充证据后复核。"
                 )
-            elif rendered_blocks:
-                content += "\n\n## 架构图\n\n" + "\n\n".join(rendered_blocks)
-            else:
-                content += "\n\n## 架构图\n\n" + self._build_minimal_mermaid_block(page)
-
-        citation_renderer = CitationRenderer(workspace_root=self.root)
-        cites: list[str] = []
-        if binding and binding.candidates:
-            for candidate in binding.candidates[:6]:
-                cites.append(citation_renderer.render_cite_block_from_candidate(candidate))
-
-        existing_cites = len(self._CITE_PATTERN.findall(content))
-        needed = max(0, 3 - existing_cites)
-        if needed > 0 and cites:
-            content += "\n\n## 源码引用\n\n"
-            for cite in cites[:needed]:
-                content += f"- {cite}\n"
-
-        content = self._strip_broken_local_markdown_links(content)
-        content = self._ensure_minimum_prose_density(content, page)
 
         return content.strip() + "\n"
+
+    def _append_section_sources(self, content: str, candidates: list[Any]) -> str:
+        """Append a **章节来源** block at the end of each claim-bearing H2 section."""
+        from repo_wiki.evidence.citation_metrics import (
+            _SECTION_LABEL_RE,
+            SOURCE_EXEMPT_HEADINGS,
+            _outside_fences,
+        )
+        from repo_wiki.evidence.citation_renderer import (
+            CiteBlock,
+            SectionSource,
+            repository_citation_range,
+        )
+        from repo_wiki.verifier.citation_fact_coverage import (
+            FILE_LINK_PATTERN,
+            extract_citation_refs_with_lines,
+        )
+
+        lines = content.splitlines()
+        prose = _outside_fences(lines)
+        h2_indices = [i for i, line in enumerate(prose) if line.startswith("## ")]
+        if not h2_indices:
+            return content
+        insertions: dict[int, list[str]] = {}
+        for pos, start in enumerate(h2_indices):
+            heading = lines[start][3:].strip()
+            if heading.casefold() in SOURCE_EXEMPT_HEADINGS:
+                continue
+            end = h2_indices[pos + 1] if pos + 1 < len(h2_indices) else len(lines)
+            body_lines = prose[start + 1 : end]
+            if any(_SECTION_LABEL_RE.match(line) for line in body_lines):
+                continue
+            body = "\n".join(body_lines)
+            ranges: dict[tuple[str, int, int], None] = {}
+            for ref in extract_citation_refs_with_lines(body):
+                line = body_lines[ref.line - 1].lstrip()
+                if line.startswith(("- ", "* ", "+ ")) and not FILE_LINK_PATTERN.sub("", line[2:]).strip():
+                    # Diagram and page source lists do not substantiate prose claims.
+                    continue
+                location = repository_citation_range(ref.raw, self.root)
+                if location is not None:
+                    ranges[location] = None
+            citations = [
+                CiteBlock(path, first, last)
+                for path, first, last in ranges
+                if any(
+                    candidate.span.file_path == path
+                    and candidate.span.line_start <= first <= last <= candidate.span.line_end
+                    for candidate in candidates
+                )
+            ]
+            if not ranges:
+                for candidate in candidates:
+                    span = candidate.span
+                    symbol = span.symbol
+                    if symbol and len(symbol) >= 4:
+                        pattern = rf"(?<![A-Za-z0-9_]){re.escape(symbol)}(?![A-Za-z0-9_])"
+                        if re.search(pattern, body) and re.search(pattern, span.span_text):
+                            citations.append(CiteBlock(span.file_path, span.line_start, span.line_end, symbol))
+            section = SectionSource(
+                section_id=heading,
+                page_id="",
+                doc_type="section",
+                citations=citations[:3],
+            )
+            insertions[end] = ["", section.render_qoder(), ""]
+        if not insertions:
+            return content
+        out: list[str] = []
+        for i, line in enumerate(lines):
+            if i in insertions:
+                out.extend(insertions[i])
+            out.append(line)
+        if len(lines) in insertions:
+            out.extend(insertions[len(lines)])
+        return "\n".join(out)
+
+    def _append_diagram_sources(self, content: str, candidates: list[Any]) -> str:
+        """Append **图表来源** after each mermaid block lacking one.
+
+        Planner-built blocks already carry their own sources; remaining blocks are
+        matched against candidate symbols appearing in the diagram text, else 待确认.
+        """
+        from repo_wiki.evidence.citation_metrics import _DIAGRAM_LABEL_RE
+        from repo_wiki.evidence.citation_renderer import CiteBlock, DiagramSource
+        from repo_wiki.evidence.ranking import _normalize_for_matching
+
+        lines = content.splitlines()
+        out: list[str] = []
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+            out.append(line)
+            if not line.strip().lower().startswith("```mermaid"):
+                i += 1
+                continue
+            diagram_lines: list[str] = []
+            j = i + 1
+            while j < len(lines) and not lines[j].strip().startswith("```"):
+                diagram_lines.append(lines[j])
+                out.append(lines[j])
+                j += 1
+            if j < len(lines):
+                out.append(lines[j])  # closing fence
+            k = j + 1
+            while k < len(lines) and not lines[k].strip():
+                k += 1
+            already_sourced = k < len(lines) and _DIAGRAM_LABEL_RE.match(lines[k])
+            if not already_sourced:
+                diagram_text = _normalize_for_matching("\n".join(diagram_lines))
+                matched = [
+                    candidate
+                    for candidate in candidates
+                    if candidate.span.symbol
+                    and len(_normalize_for_matching(candidate.span.symbol)) >= 4
+                    and _normalize_for_matching(candidate.span.symbol) in diagram_text
+                ][:3]
+                diagram = DiagramSource(
+                    diagram_id="mermaid",
+                    diagram_type="mermaid",
+                    evidence_spans=[
+                        CiteBlock(
+                            file_path=candidate.span.file_path,
+                            line_start=candidate.span.line_start,
+                            line_end=candidate.span.line_end,
+                            symbol=candidate.span.symbol,
+                        )
+                        for candidate in matched
+                    ],
+                )
+                out.extend(["", diagram.render_qoder(), ""])
+            i = j + 1
+        return "\n".join(out)
 
     def _evidence_backed_api_endpoints(
         self,
@@ -1986,6 +2343,7 @@ class RepoWikiService:
         binding: Any | None,
         composition_context: Any | None,
     ) -> list[str]:
+        from repo_wiki.evidence.citation_renderer import CiteBlock, DiagramSource
         from repo_wiki.generator.composer import _category_to_doc_type
         from repo_wiki.generator.mermaid_planner import create_planner, create_renderer
 
@@ -2012,7 +2370,23 @@ class RepoWikiService:
         for plan in plans:
             rendered, is_valid, _ = renderer.render_diagram_with_validation(plan)
             if is_valid and rendered:
-                rendered_blocks.append(f"```mermaid\n{rendered}\n```")
+                block = f"```mermaid\n{rendered}\n```"
+                # D3: cite exactly the spans the planner used for this diagram.
+                diagram_source = DiagramSource(
+                    diagram_id=getattr(plan, "diagram_id", page.page_id),
+                    diagram_type="mermaid",
+                    evidence_spans=[
+                        CiteBlock(
+                            file_path=span.file_path,
+                            line_start=span.line_start,
+                            line_end=span.line_end,
+                            symbol=span.symbol,
+                        )
+                        for span in list(getattr(plan, "evidence_spans", []) or [])[:3]
+                    ],
+                )
+                block += "\n\n" + diagram_source.render_qoder()
+                rendered_blocks.append(block)
         return rendered_blocks
 
     def _extract_or_seed_h2_sections(self, page: Any, content: str) -> list[str]:
@@ -2021,114 +2395,6 @@ class RepoWikiService:
         if headings:
             return headings[:10]
         return ["简介", "项目结构", "核心组件", "详细分析", "结论"]
-
-    def _build_minimal_mermaid_block(self, page: Any) -> str:
-        from repo_wiki.planner.schema import WikiTaxonomyCategory
-
-        if page.category == WikiTaxonomyCategory.API_REFERENCE:
-            return (
-                "```mermaid\n"
-                "flowchart TD\n"
-                '    A["UNRESOLVED_API_FLOW: 缺少可验证调用链证据"]\n'
-                '    A --> B["仅保留结构占位；不得视为已验证事实"]\n'
-                "```\n"
-            )
-        if page.category == WikiTaxonomyCategory.DATA_MODELS:
-            return (
-                "```mermaid\n"
-                "erDiagram\n"
-                "    CORE_ENTITY ||--o{ SERVICE_MODEL : maps_to\n"
-                "    CORE_ENTITY {\n"
-                "      string id\n"
-                "      string domain\n"
-                "    }\n"
-                "    SERVICE_MODEL {\n"
-                "      string service\n"
-                "      string version\n"
-                "    }\n"
-                "```\n"
-            )
-        return (
-            "```mermaid\n"
-            "flowchart TD\n"
-            "    A[仓库扫描] --> B[页面规划]\n"
-            "    B --> C[证据绑定]\n"
-            "    C --> D[LLM生成]\n"
-            "    D --> E[质量校验]\n"
-            "```\n"
-        )
-
-    def _count_prose_chars(self, content: str) -> int:
-        lines = content.splitlines()
-        prose_lines: list[str] = []
-        in_code = False
-        for line in lines:
-            stripped = line.strip()
-            if stripped.startswith("```"):
-                in_code = not in_code
-                continue
-            if in_code or not stripped:
-                continue
-            if (
-                stripped.startswith("#")
-                or stripped.startswith("-")
-                or stripped.startswith("*")
-                or stripped.startswith("|")
-            ):
-                continue
-            if re.match(r"^\d+\.\s+", stripped):
-                continue
-            prose_lines.append(stripped)
-        return len(" ".join(prose_lines))
-
-    def _strip_broken_local_markdown_links(self, content: str) -> str:
-        def replace(match: re.Match[str]) -> str:
-            full = match.group(0)
-            target = match.group(1).strip()
-            label_match = re.match(r"\[([^\]]+)\]", full)
-            label = label_match.group(1) if label_match else target
-            if target.startswith(("#", "http://", "https://", "mailto:")):
-                return full
-            if ":" in target and not target.startswith("."):
-                return full
-            if not self._is_safe_local_markdown_target(target):
-                return f"`{label}`"
-            try:
-                if (self.root / target).exists():
-                    return full
-            except OSError:
-                return f"`{label}`"
-            return f"`{label}`"
-
-        return self._LOCAL_LINK_PATTERN.sub(replace, content)
-
-    def _is_safe_local_markdown_target(self, target: str) -> bool:
-        if not target or len(target) > 240:
-            return False
-        if any(ch in target for ch in ("\n", "\r", "\0")):
-            return False
-        return True
-
-    def _ensure_minimum_prose_density(self, content: str, page: Any) -> str:
-        min_density = 0.34
-        prose = self._count_prose_chars(content)
-        total = max(len(content), 1)
-        if prose / total >= min_density:
-            return content
-
-        content += "\n\n## 阅读说明\n"
-        for _ in range(6):
-            if prose / total >= min_density:
-                break
-            paragraph = (
-                f"\n{page.title} 的阅读重点不是罗列文件，而是把源码证据、模块职责、调用边界和维护风险串联起来。"
-                "读者可以先查看目录确认主题范围，再根据源码引用定位实现位置，最后结合架构图或 schema 摘要判断变更影响。"
-                "如果页面来自 fallback 生成链路，它仍然保留证据绑定结果，但需要在后续优化中用真实 LLM 叙述替换保守说明。"
-            )
-            content += paragraph
-            prose = self._count_prose_chars(content)
-            total = max(len(content), 1)
-        return content
 
     def _resolve_llm_page_limit(self) -> int | None:
         """Optional smoke-test page limit for real-provider validation runs."""
@@ -2270,7 +2536,13 @@ class RepoWikiService:
         raw = os.environ.get("REPO_WIKI_COMPOSER_CACHE_PATH")
         if raw:
             return Path(raw).expanduser().resolve()
-        return output_dir.parent / ".runtime" / "composer_cache.sqlite3"
+        runs_root = output_dir.parent
+        # Explicit --output used this cache before runs moved into a subdirectory.
+        # Reuse that database across the CLI layout change.
+        eval_root = runs_root.parent if runs_root.name == "runs" else runs_root
+        shared = eval_root / ".runtime" / "composer_cache.sqlite3"
+        nested = runs_root / ".runtime" / "composer_cache.sqlite3"
+        return nested if nested.is_file() and not shared.is_file() else shared
 
     def _resolve_llm_page_timeout(self, config: Any) -> float:
         """Bound a single real-provider page call so a bad endpoint cannot empty a run."""

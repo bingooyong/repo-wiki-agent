@@ -2,7 +2,7 @@
 
 This guide covers installation procedures for repo-wiki and the VS Code extension.
 
-**Short path:** For a single ordered walkthrough (install → generate → view → update → verify), use [**Getting started**](../getting-started.md).
+**Short path:** For the CLI commands and release workflow, see the [project README](../../README.md).
 
 ---
 
@@ -87,7 +87,7 @@ uv run repo-wiki generate --profile qoder-like
 uv run repo-wiki verify --ci
 ```
 
-**qoder-like 严格校验**需指向 eval 运行目录或 run id（详见 [Getting started](../getting-started.md) 中的 Verify 一节）：
+**qoder-like 严格校验**需指向 eval 运行目录或 run id（详见 [Strict Verify 门禁](../../README.md#strict-verify-门禁qoder-like)）：
 
 ```bash
 uv run repo-wiki verify --profile qoder-like --ci --output <run-id-或路径>
@@ -238,7 +238,7 @@ uv run repo-wiki verify --ci
 uv run repo-wiki verify --profile qoder-like --ci --output <run-id-or-path>
 ```
 
-For default `qoder-like` output location and `--output` resolution, see the **Verify** section in [Getting started](../getting-started.md).
+For default `qoder-like` output location and `--output` resolution, see the [strict verification section](../../README.md#strict-verify-门禁qoder-like).
 
 ### Update Workflow
 

@@ -189,7 +189,7 @@ class TestNavTreeFromManifest:
             cat_node.children.append(page_node)
 
         # Verify all categories present
-        assert len(category_nodes) == 11
+        assert set(category_nodes) == set(WikiTaxonomyCategory)
 
     def test_nav_tree_sorting(self):
         """Test navigation nodes are sorted correctly."""

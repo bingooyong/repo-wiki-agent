@@ -10,8 +10,8 @@ class TestChineseTaxonomy:
     """Tests for Chinese taxonomy baseline."""
 
     def test_taxonomy_categories_count(self):
-        """Test that we have exactly 11 taxonomy categories."""
-        assert len(DEFAULT_CHINESE_TAXONOMY) == 11
+        """Test that we have exactly 12 taxonomy categories."""
+        assert len(DEFAULT_CHINESE_TAXONOMY) == 12
 
     def test_all_categories_have_chinese_names(self):
         """Test all categories have Chinese display names."""
@@ -45,6 +45,7 @@ class TestChineseTaxonomy:
             WikiTaxonomyCategory.API_REFERENCE,
             WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS,
             WikiTaxonomyCategory.DEVELOPMENT_GUIDE,
+            WikiTaxonomyCategory.TESTING_QUALITY,
             WikiTaxonomyCategory.SECURITY_COMPLIANCE,
             WikiTaxonomyCategory.TROUBLESHOOTING,
         ]

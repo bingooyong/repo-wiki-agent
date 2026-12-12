@@ -3,7 +3,7 @@
   "name": "ide-release-ux",
   "title": "READY 发布与 IDE 浏览闭环",
   "description": "READY 缺失引导、页面状态徽标、manifest 状态面板与 citation 点击跳源码，统一 run/release 术语。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": "11-22-qoder-plus-roadmap",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "2026-12-04: extension lifecycle UI and Node integration coverage implemented. Cursor 1.147.0 temporary-profile host loaded the development extension and exercised activation/sidebar/preview; a full real READY release remains unavailable (G11 QODER_META_ROOT_MISSING), so READY end-to-end acceptance stays open.",
   "meta": {}
 }

@@ -99,7 +99,7 @@ docs(readme): update installation instructions
 
 ## Reporting Issues
 
-- Use [GitHub Issues](../issues) for bug reports
+- Use [GitHub Issues](https://github.com/bingooyong/repo-wiki-agent/issues) for bug reports
 - For security issues, see [SECURITY.md](SECURITY.md)
 - Include version info and reproduction steps
 

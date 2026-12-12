@@ -63,6 +63,26 @@ class UserModel(BaseModel):
     assert "repo-map.yaml" in outputs
 
 
+def test_scanner_excludes_its_own_route_examples_but_keeps_product_routes(tmp_path: Path) -> None:
+    """Route patterns embedded in scanner code must not become product APIs."""
+    pseudo_source = tmp_path / "repo_wiki" / "scanner"
+    pseudo_source.mkdir(parents=True)
+    (pseudo_source / "repository_scanner.py").write_text(
+        "# Flask-style @app.route(\"/path\") without methods\n", encoding="utf-8"
+    )
+    api_dir = tmp_path / "app"
+    api_dir.mkdir()
+    (api_dir / "routes.py").write_text(
+        "from fastapi import FastAPI\napp = FastAPI()\n\n@app.get('/health')\ndef health(): pass\n",
+        encoding="utf-8",
+    )
+
+    cfg = RepoWikiConfig.model_validate({"project": {"root": str(tmp_path)}})
+    endpoints = RepositoryScanner(cfg).scan().endpoints
+
+    assert {(endpoint.method, endpoint.path) for endpoint in endpoints} == {("GET", "/health")}
+
+
 def test_source_of_truth_includes_domain_classification_metadata(tmp_path: Path) -> None:
     """Test that module-index.yaml includes domain classification metadata."""
     (tmp_path / "repo_wiki" / "ai").mkdir(parents=True)

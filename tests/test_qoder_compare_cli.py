@@ -10,7 +10,13 @@ from unittest.mock import patch
 
 from typer.testing import CliRunner
 
-from repo_wiki.cli import _read_composer_cache_summary, app
+from repo_wiki.cli import (
+    _count_markdown_pages,
+    _read_composer_cache_summary,
+    _resolve_compare_content_root,
+    app,
+)
+from repo_wiki.verifier.qoder_parity_metrics import ParityMetricExtractor
 
 runner = CliRunner()
 
@@ -44,6 +50,20 @@ def test_read_composer_cache_summary_includes_skip_regeneration_counters(tmp_pat
     assert summary["exists"] is True
     assert summary["stats"]["skipped_pages"] == 3
     assert summary["stats"]["regenerated_pages"] == 2
+
+
+def test_compare_run_root_counts_only_long_form_content_not_knowledge_cards(tmp_path: Path) -> None:
+    run_root = tmp_path / ".repo-agent-eval" / "runs" / "run-1"
+    content = run_root / "repowiki" / "zh" / "content"
+    knowledge = run_root / "repowiki" / "knowledge" / "zh"
+    content.mkdir(parents=True)
+    knowledge.mkdir(parents=True)
+    (content / "overview.md").write_text("# Overview\n", encoding="utf-8")
+    (knowledge / "card.md").write_text("# Card\n", encoding="utf-8")
+
+    assert _resolve_compare_content_root(run_root) == content
+    assert _count_markdown_pages(_resolve_compare_content_root(run_root)) == 1
+    assert ParityMetricExtractor(run_root)._find_content_dir() == content
 
 
 def _make_qoder_compare_sandbox(tmp_path: Path) -> tuple[Path, Path, Path, Path]:

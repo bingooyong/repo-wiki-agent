@@ -27,7 +27,7 @@ from repo_wiki.core.security import (
     sanitize_text,
     should_scan,
 )
-from repo_wiki.scanner.artifacts import is_product_source_path, path_role_for
+from repo_wiki.scanner.artifacts import is_product_fact_path, path_role_for
 from repo_wiki.scanner.fastapi_routes import extract_fastapi_endpoints
 
 _CODE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".java", ".kt"}
@@ -130,6 +130,11 @@ class RepositoryScanner:
         self.last_scan_stats = RepositoryStats(total_files=0, scanned_files=0, skipped_files=0)
 
     def scan(self) -> RepositorySnapshot:
+        snapshot, _ = self.scan_with_files()
+        return snapshot
+
+    def scan_with_files(self) -> tuple[RepositorySnapshot, list[ScannedFile]]:
+        """Return the snapshot and the sanitized inputs used to construct it."""
         scanned_files, stats = self._collect_files()
         commands = self._extract_commands(scanned_files)
         repository = self._build_repository_info(scanned_files, commands)
@@ -145,7 +150,7 @@ class RepositoryScanner:
         stats.endpoint_count = len(endpoints)
         stats.data_model_count = len(data_models)
 
-        return RepositorySnapshot(
+        snapshot = RepositorySnapshot(
             repository=repository,
             modules=sorted(modules.values(), key=lambda m: m.path),
             endpoints=sorted(endpoints, key=lambda e: (e.module, e.path, e.method)),
@@ -153,6 +158,7 @@ class RepositoryScanner:
             commands=commands,
             stats=stats,
         )
+        return snapshot, scanned_files
 
     def iter_scanned_files(self) -> Iterator[ScannedFile]:
         """Yield eligible files in deterministic scan order.
@@ -246,6 +252,9 @@ class RepositoryScanner:
             return False
 
         generated_dirs = {
+            ".trellis",
+            ".omx",
+            ".agents",
             ".qoder",
             ".repo-agent-eval",
             ".repo-wiki",
@@ -320,7 +329,7 @@ class RepositoryScanner:
         if name == "auto":
             name = self.root.name
         language = self._detect_language(scanned_files)
-        framework = self._detect_framework(scanned_files)
+        framework = self._detect_framework(scanned_files, language)
         package_manager = self._detect_package_manager()
         entry_points = self._detect_entry_points(scanned_files, commands)
         key_directories = sorted(
@@ -341,6 +350,21 @@ class RepositoryScanner:
         )
 
     def _detect_language(self, files: list[ScannedFile]) -> str:
+        """Detect the primary language, package config first (GEN-001 / D4).
+
+        Root-level package manifests outrank extension counting so a polyglot
+        repo is labeled by its declared package config, not by file volume.
+        """
+        root_names = {f.path.name for f in files if len(f.path.parts) == 1}
+        if "go.mod" in root_names:
+            return "go"
+        if "pyproject.toml" in root_names or "setup.py" in root_names:
+            return "python"
+        if "package.json" in root_names:
+            return "typescript" if "tsconfig.json" in root_names else "javascript"
+        if "requirements.txt" in root_names:
+            return "python"
+
         counters = {"python": 0, "typescript": 0, "javascript": 0, "go": 0}
         for file in files:
             suffix = file.path.suffix.lower()
@@ -355,23 +379,82 @@ class RepositoryScanner:
         language, count = max(counters.items(), key=lambda item: item[1])
         return language if count > 0 else "unknown"
 
-    def _detect_framework(self, files: list[ScannedFile]) -> str:
-        content = "\n".join(
-            f.text
+    # Manifest trees that must never decide product language/framework facts.
+    _NON_PRODUCT_MANIFEST_DIRS = {
+        "node_modules",
+        ".venv",
+        "venv",
+        "dist",
+        "build",
+        "tests",
+        "test",
+        "fixtures",
+        "fixture",
+        "examples",
+        "example",
+    }
+
+    def _product_manifests(self, files: list[ScannedFile], names: set[str]) -> list[ScannedFile]:
+        """Manifest files from product trees; root-level manifests win if present."""
+        candidates = [
+            f
             for f in files
-            if f.path.name in {"package.json", "pyproject.toml", "requirements.txt", "go.mod"}
-        )
-        framework_signals = {
-            "nestjs": ("@nestjs",),
-            "express": ("express",),
-            "fastify": ("fastify",),
-            "fastapi": ("fastapi",),
-            "flask": ("flask",),
-            "gin": ("gin-gonic/gin",),
-            "fiber": ("gofiber/fiber",),
-        }
+            if f.path.name in names
+            and not (set(f.path.parts) & self._NON_PRODUCT_MANIFEST_DIRS)
+        ]
+        root_level = [f for f in candidates if len(f.path.parts) == 1]
+        return root_level or candidates
+
+    def _detect_framework(self, files: list[ScannedFile], language: str) -> str:
+        """Detect the framework from manifests scoped to the primary language (D4).
+
+        Cross-language manifests must never decide the framework: an `express`
+        devDependency in package.json cannot label a Python repo as express.
+        Test-fixture manifests are excluded so fixture deps (e.g. fastapi in
+        tests/fixtures) cannot label the product framework.
+        """
+        if language == "python":
+            content = "\n".join(
+                f.text
+                for f in self._product_manifests(files, {"pyproject.toml", "requirements.txt"})
+            ).lower()
+            framework_signals = {
+                "fastapi": ("fastapi",),
+                "flask": ("flask",),
+                "django": ("django",),
+                "typer": ("typer",),
+            }
+        elif language in {"javascript", "typescript"}:
+            # Only runtime dependencies declare the application framework;
+            # devDependencies (tooling, test servers) are not framework facts.
+            dependency_names: list[str] = []
+            for f in self._product_manifests(files, {"package.json"}):
+                try:
+                    data = json.loads(f.text)
+                except json.JSONDecodeError:
+                    continue
+                deps = data.get("dependencies", {})
+                if isinstance(deps, dict):
+                    dependency_names.extend(str(name).lower() for name in deps)
+            content = "\n".join(dependency_names)
+            framework_signals = {
+                "nestjs": ("@nestjs",),
+                "express": ("express",),
+                "fastify": ("fastify",),
+            }
+        elif language == "go":
+            content = "\n".join(
+                f.text for f in self._product_manifests(files, {"go.mod"})
+            ).lower()
+            framework_signals = {
+                "gin": ("gin-gonic/gin",),
+                "fiber": ("gofiber/fiber",),
+            }
+        else:
+            return "unknown"
+
         for framework, hints in framework_signals.items():
-            if any(hint in content.lower() for hint in hints):
+            if any(hint in content for hint in hints):
                 return framework
         return "unknown"
 
@@ -522,7 +605,7 @@ class RepositoryScanner:
         python_files = [
             (file.path.as_posix(), file.text)
             for file in files
-            if file.path.suffix.lower() == ".py" and is_product_source_path(file.path.as_posix())
+            if file.path.suffix.lower() == ".py" and is_product_fact_path(file.path.as_posix())
         ]
         fastapi_endpoints = extract_fastapi_endpoints(python_files)
         fastapi_files = {item.file_path for item in fastapi_endpoints}
@@ -547,7 +630,7 @@ class RepositoryScanner:
             suffix = file.path.suffix.lower()
             if suffix not in _CODE_SUFFIXES:
                 continue
-            if not is_product_source_path(file.path.as_posix()):
+            if not is_product_fact_path(file.path.as_posix()):
                 continue
             module_path = self._choose_module_path(file.path)
             module_name = modules[module_path].name
@@ -684,6 +767,8 @@ class RepositoryScanner:
         models: list[DataModel] = []
         for file in files:
             suffix = file.path.suffix.lower()
+            if not is_product_fact_path(file.path.as_posix()):
+                continue
             module_path = self._choose_module_path(file.path)
             if modules and module_path in modules:
                 module_name = modules[module_path].name

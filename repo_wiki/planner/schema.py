@@ -19,7 +19,10 @@ from datetime import UTC, datetime
 from enum import Enum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
+
+from repo_wiki.prompts.contracts import PagePromptType, get_contract_for_page_type
+from repo_wiki.prompts.skeleton import get_heading_contract
 
 # Stable page IDs for pages with cross-module hard contracts.
 INVENTORY_SERVICE_API_PAGE_ID = "inventory-service-api-reference"
@@ -42,6 +45,7 @@ class WikiTaxonomyCategory(str, Enum):
     API_REFERENCE = "API参考"
     DEPLOYMENT_OPERATIONS = "部署运维"
     DEVELOPMENT_GUIDE = "开发指南"
+    TESTING_QUALITY = "测试与质量"
     SECURITY_COMPLIANCE = "安全合规"
     TROUBLESHOOTING = "故障排除"
 
@@ -57,9 +61,65 @@ DEFAULT_CHINESE_TAXONOMY = [
     WikiTaxonomyCategory.API_REFERENCE,
     WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS,
     WikiTaxonomyCategory.DEVELOPMENT_GUIDE,
+    WikiTaxonomyCategory.TESTING_QUALITY,
     WikiTaxonomyCategory.SECURITY_COMPLIANCE,
     WikiTaxonomyCategory.TROUBLESHOOTING,
 ]
+
+# Stable top-level information architecture roots. These IDs are consumed by
+# the generator, verifier, viewer, and reading-path metadata.
+STABLE_IA_ROOTS: tuple[tuple[str, str, WikiTaxonomyCategory], ...] = (
+    ("project-overview", "项目概述", WikiTaxonomyCategory.PROJECT_OVERVIEW),
+    ("architecture-overview", "架构设计", WikiTaxonomyCategory.ARCHITECTURE_DESIGN),
+    ("core-services-index", "核心服务", WikiTaxonomyCategory.CORE_SERVICES),
+    ("python-services-index", "Python服务", WikiTaxonomyCategory.PYTHON_SERVICES),
+    ("frontend-applications-index", "前端应用", WikiTaxonomyCategory.FRONTEND_APPLICATIONS),
+    ("data-models-overview", "数据模型", WikiTaxonomyCategory.DATA_MODELS),
+    ("api-overview", "API参考", WikiTaxonomyCategory.API_REFERENCE),
+    ("deployment-overview", "部署运维", WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS),
+    ("development-guide", "开发指南", WikiTaxonomyCategory.DEVELOPMENT_GUIDE),
+    ("testing-quality", "测试与质量", WikiTaxonomyCategory.TESTING_QUALITY),
+    ("security-overview", "安全合规", WikiTaxonomyCategory.SECURITY_COMPLIANCE),
+    ("troubleshooting-overview", "故障排除与维护", WikiTaxonomyCategory.TROUBLESHOOTING),
+)
+
+
+# Ordered destinations use planner IDs. Published links use their final layout paths.
+class ReadingPath(BaseModel):
+    title: str
+    page_ids: tuple[str, ...]
+
+
+DEFAULT_READING_PATHS = (
+    ReadingPath(
+        title="5 分钟了解项目",
+        page_ids=("project-overview", "quick-start", "architecture-overview"),
+    ),
+    ReadingPath(
+        title="30 分钟理解架构",
+        page_ids=(
+            "architecture-overview",
+            "system-components",
+            "module-relationships",
+            "data-flow",
+        ),
+    ),
+    ReadingPath(title="如何新增一个 API", page_ids=("api-development", "api-overview")),
+    ReadingPath(title="如何配置 LLM", page_ids=("configuration",)),
+    ReadingPath(title="如何生成并发布 Wiki", page_ids=("wiki-generation-publishing",)),
+)
+
+
+def page_type_for_category(category: WikiTaxonomyCategory) -> str:
+    return {
+        WikiTaxonomyCategory.PROJECT_OVERVIEW: "overview",
+        WikiTaxonomyCategory.ARCHITECTURE_DESIGN: "overview",
+        WikiTaxonomyCategory.API_REFERENCE: "api",
+        WikiTaxonomyCategory.DATA_MODELS: "data",
+        WikiTaxonomyCategory.DEPLOYMENT_OPERATIONS: "ops",
+        WikiTaxonomyCategory.DEVELOPMENT_GUIDE: "development",
+        WikiTaxonomyCategory.TESTING_QUALITY: "development",
+    }.get(category, "service")
 
 
 class SourceRequirement(BaseModel):
@@ -101,6 +161,52 @@ class WikiPagePlan(BaseModel):
     estimated_tokens: int = Field(default=0, description="Estimated token cost for generation")
     tags: list[str] = Field(default_factory=list, description="Tags for categorization")
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def page_type(self) -> str:
+        return page_type_for_category(self.category)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def required_sections(self) -> list[str]:
+        sections = get_heading_contract(self.page_type).sections
+        return [s.heading_text for s in sections if s.required or self.page_type == "api"]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def evidence_requirements(self) -> dict[str, object]:
+        evidence = get_contract_for_page_type(PagePromptType(self.page_type)).evidence
+        return {
+            "min_candidates": evidence.min_candidates,
+            "citation_style": evidence.citation_style.value,
+            "require_symbol_refs": evidence.require_symbol_refs,
+            "require_file_line_refs": evidence.require_file_line_refs,
+            "max_hallucination_ratio": evidence.max_hallucination_ratio,
+        }
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def diagram_requirements(self) -> dict[str, object]:
+        return {
+            "required": self.category
+            in {
+                WikiTaxonomyCategory.ARCHITECTURE_DESIGN,
+                WikiTaxonomyCategory.DATA_MODELS,
+                WikiTaxonomyCategory.API_REFERENCE,
+            },
+            "source": "diagram_plan",
+            "allow_unverified": False,
+        }
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def fallback_policy(self) -> dict[str, object]:
+        return {
+            "requires_evidence": True,
+            "missing_evidence": "待确认",
+            "generation_mode": "fallback",
+        }
+
 
 class WikiPlanManifest(BaseModel):
     """Manifest containing the complete wiki page plan.
@@ -117,6 +223,17 @@ class WikiPlanManifest(BaseModel):
     repository_identity: RepositoryIdentity | None = None
     pages: list[WikiPagePlan] = Field(default_factory=list, description="All planned pages")
     navigation_tree: list[NavNode] = Field(default_factory=list, description="Navigation hierarchy")
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def reading_paths(self) -> list[ReadingPath]:
+        available = {page.page_id for page in self.pages}
+        paths = []
+        for route in DEFAULT_READING_PATHS:
+            steps = tuple(step for step in route.page_ids if step in available)
+            if steps:
+                paths.append(ReadingPath(title=route.title, page_ids=steps))
+        return paths
 
     def page_count(self) -> int:
         """Return the total number of pages in the plan."""

@@ -350,7 +350,7 @@ def rank_evidence_for_page(
 
     # Convert to EvidenceCandidate objects
     results: list[EvidenceCandidate] = []
-    for rank, (score, _, span, signals) in enumerate(candidates[: MIN_CANDIDATES_PER_PAGE * 2]):
+    for rank, (score, _, span, signals) in enumerate(candidates):
         results.append(
             EvidenceCandidate(
                 evidence_id=int(getattr(span, "id", 0) or 0),
@@ -361,7 +361,7 @@ def rank_evidence_for_page(
             )
         )
 
-    return results[:MIN_CANDIDATES_PER_PAGE]
+    return filter_ranked_candidates_by_ownership(page, results)[:MIN_CANDIDATES_PER_PAGE]
 
 
 def _infer_service_name_from_page(page: WikiPagePlan) -> str | None:
@@ -371,9 +371,11 @@ def _infer_service_name_from_page(page: WikiPagePlan) -> str | None:
     sr = page.source_requirements
     if sr and sr.modules:
         preferred = [m for m in sr.modules if "service" in m.lower()]
-        if preferred:
+        if len(sr.modules) == 1 and preferred:
             return preferred[0]
-        return sr.modules[0]
+        if len(sr.modules) == 1:
+            return sr.modules[0]
+        return None
     lowered = page.page_id.lower()
     if "-service" in lowered:
         idx = lowered.find("-service")
@@ -382,6 +384,42 @@ def _infer_service_name_from_page(page: WikiPagePlan) -> str | None:
         if token:
             return token
     return None
+
+
+def _evidence_roots_for_non_service_page(page: WikiPagePlan) -> list[str]:
+    """Derive evidence roots for pages without an inferable service name (design D7).
+
+    Module names or paths describe package scope. Explicit file requirements are
+    exact paths. Empty roots mean the plan supplied no ownership scope.
+    """
+    sr = page.source_requirements
+    roots: list[str] = []
+    if sr:
+        for module in sr.modules:
+            normalized = str(module).replace("\\", "/").strip("/")
+            if normalized:
+                roots.append(normalized)
+        roots.extend(str(file_req).replace("\\", "/") for file_req in sr.files if file_req)
+    return roots
+
+
+def _within_evidence_roots(file_path: str, roots: list[str]) -> bool:
+    """Whether a candidate file lies inside one of the page's evidence roots."""
+    path = Path(file_path)
+    for root in roots:
+        scope = Path(root)
+        if scope.parts and (path == scope or (not scope.suffix and path.is_relative_to(scope))):
+            return True
+        if (
+            len(scope.parts) == 1
+            and not scope.suffix
+            and (
+                root in path.parts[:-1]
+                or (root.endswith("-service") and root.removesuffix("-service") in path.parts[:-1])
+            )
+        ):
+            return True
+    return False
 
 
 def filter_ranked_candidates_by_ownership(
@@ -394,8 +432,16 @@ def filter_ranked_candidates_by_ownership(
         is_inventory_service,
     )
 
+    roots = _evidence_roots_for_non_service_page(page)
+    if roots:
+        candidates = [
+            c for c in candidates if _within_evidence_roots(c.span.file_path, roots)
+        ]
     service_name = _infer_service_name_from_page(page)
-    if not service_name:
+    if not service_name or "/" in service_name:
+        # D7: non-service pages (API_REFERENCE/DATA_MODELS/ARCHITECTURE without a
+        # service name, or whose "service" is really a module path) still get
+        # root-scoped ownership when roots are declared.
         return candidates
 
     module_paths: list[str] = []
