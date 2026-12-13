@@ -15,7 +15,7 @@
   "branch": "trellis/fix-main-issues-20261213",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": "fef4d9c",
+  "commit": "092434a",
   "pr_url": "https://github.com/bingooyong/repo-wiki-agent/pull/138",
   "subtasks": [],
   "children": [],
