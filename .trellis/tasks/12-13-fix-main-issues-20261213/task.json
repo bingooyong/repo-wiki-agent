@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "R2 本地诊断完整生成 77 页，使用旧提交 ed17b34，strict 有 10 项 HARD 失败，compare 为 NOT_READY，publish 因高幻觉风险退出 2。修复提交 554a21c 已开 PR #140。全量离线测试 2662 passed、1 skipped。新提交真实生成、人工复核和 READY 门禁仍未完成。",
+  "notes": "R2 本地诊断完整生成 77 页，使用旧提交 ed17b34，strict 有 10 项 HARD 失败，compare 为 NOT_READY，publish 因高幻觉风险退出 2。当前来源标记与 MiniMax 诊断修复在 PR #140。全量离线测试 2664 passed、1 skipped。新提交真实生成、人工复核和 READY 门禁仍未完成。",
   "meta": {}
 }

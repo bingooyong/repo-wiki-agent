@@ -411,8 +411,8 @@ class TestComputeComposerInputHash:
             context=sample_context,
         )
 
-        previous_hash = compute_composer_input_hash(page_input, composer_version="3")
-        current_hash = compute_composer_input_hash(page_input, composer_version="4")
+        previous_hash = compute_composer_input_hash(page_input, composer_version="4")
+        current_hash = compute_composer_input_hash(page_input, composer_version="5")
 
         assert previous_hash != current_hash
 

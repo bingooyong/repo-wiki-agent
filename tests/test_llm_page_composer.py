@@ -1099,6 +1099,43 @@ def test_inline_source_mark_at_paragraph_end_expands_nearby_citation_and_source(
     assert "<!-- source:S1 -->" not in normalized
 
 
+def test_standalone_source_marks_keep_each_citation_next_to_its_claim(tmp_path):
+    from repo_wiki.verifier.citation_fact_coverage import (
+        build_claim_coverage,
+        extract_citation_refs_with_lines,
+    )
+
+    composer = create_composer(workspace_root=tmp_path)
+    page_input = _bound_api_input(tmp_path)
+    claim = "配置入口使用 `path.exists()` 检查路径，只有文件存在时才读取内容。"
+    markdown = f"{claim}\n<!-- source:S1 -->\n\n{claim}\n<!-- source:S1 -->\n"
+
+    normalized = composer._resolve_source_marks(markdown, page_input.evidence_binding)
+
+    citation = "src/core/config.py:216-219"
+    lines = normalized.splitlines()
+    claim_lines = [index for index, line in enumerate(lines) if line == claim]
+    assert len(claim_lines) == 2
+    assert all(lines[index + 1] == f"<cite>{citation}</cite>" for index in claim_lines)
+    assert normalized.count("def open_config(path):") == 1
+
+    refs = extract_citation_refs_with_lines(normalized)
+    coverage = build_claim_coverage(
+        normalized,
+        page="config",
+        valid_repo_citation_lines={ref.line for ref in refs if ref.raw == citation},
+    )
+    assert coverage["covered"] == 2 and coverage["total"] == 2
+
+
+def test_source_selection_prompt_places_mark_at_paragraph_end(tmp_path):
+    composer = create_composer(workspace_root=tmp_path)
+    prompt = composer.render_prompt(_bound_api_input(tmp_path))
+
+    assert "每个事实句或关键列表项末尾紧跟该论点对应的来源标记，如 `<!-- source:S1 -->`。" in prompt
+    assert "在对应段落末尾同一行写来源标记，不要单独成行。" in prompt
+
+
 def test_inline_source_mark_rejects_unknown_sources_and_preserves_code_examples(tmp_path):
     composer = create_composer(workspace_root=tmp_path)
     page_input = _bound_api_input(tmp_path)

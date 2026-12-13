@@ -49,7 +49,7 @@
 
 在隔离的本仓 Ollama 诊断运行中，候选尚未完成时缓存了 32 页，其中 2 页的段末 `<!-- source:S<n> -->` 标记仍作为注释留在正文，未转换为近邻引用或来源片段。候选 manifest 尚未落盘，因此该运行只作为缺陷发现证据，不作为验收通过证据。
 
-回归用例先于实现运行，2 项新测试均按预期失败，分别复现段末标记未转换和未知内联来源未被拒绝。修复后，composer 识别段末作者选择，写入相邻路径与行号引用并展开绑定源码；未知来源会被拒绝，围栏代码与行内代码中的字面示例保持原样。composer cache 版本从 3 提升到 4，使旧输出不会被当作新格式结果复用。
+回归用例先于实现运行，2 项新测试均按预期失败，分别复现段末标记未转换和未知内联来源未被拒绝。修复后，提示词要求来源标记跟在论点末尾，解析器把段末标记转换为相邻路径与行号引用并展开绑定源码。独立标记行也会保留紧邻论点的引用，重复标记保留每处引用但只展开一次源码片段。未知来源会被拒绝，围栏代码与行内代码中的字面示例保持原样。composer cache 版本从 3 提升到 5，使旧输出不会被当作新格式结果复用。
 
 验证结果：`tests/test_llm_page_composer.py`、`tests/test_page_composer_cache.py`、增量/重试缓存、引用粒度与发布门禁共 199 项通过；修改文件的 Ruff、格式和 mypy 复验记录于本次提交。MiniMax 第三轮生成、基于当前修复提交的完整真实生成验收、人工复核和 READY 发布仍待完成。
 
@@ -80,6 +80,15 @@ Strict verification returned 10 HARD failures and 21 passes. The failure codes a
 - `QODER_PAGE_DUMP` — 28 pages were classified as dumps.
 - `QODER_PROSE_TOO_LOW` — 22 pages were below the prose-density threshold.
 
-The Qoder comparison returned `NOT_READY`. Publish exited 2 with `RELEASE_HALLUCINATION_RISK_HIGH`. The generation used the pre-fix commit `ed17b34`, so it does not validate the later composer source-marker or preflight-hint changes. The current tree's full Python suite subsequently passed 2662 tests with one skipped.
+The Qoder comparison returned `NOT_READY`. Publish exited 2 with `RELEASE_HALLUCINATION_RISK_HIGH`. The generation used the pre-fix commit `ed17b34`, so it does not validate the later composer source-marker or preflight-hint changes. Before the standalone marker follow-up, the full Python suite passed 2662 tests with one skipped. The final result after that follow-up is recorded below.
 
 The retained run manifest SHA-256 is `593650ab6716f3d79c8c683877ff0ecc57f554de9840319b74435a60a747e635`. The strict report SHA-256 is `6c865c5f4cfb82577f32f49ffa0eeb98053ad180f7f73f7dde6bd4af258d91ea`, and the Qoder comparison JSON SHA-256 is `a5133067ce4ead567fcd2da723209f7b40960d36c38b86b91739273f4cc795e4`. The source artifacts remain under the isolated acceptance directory while it exists.
+
+
+## 2026-12-14 source-marker association follow-up
+
+The first implementation review found a mismatch in the prompt contract. The prompt asked the model to put each source marker on a separate line, while strict claim coverage only associates citations on the claim line or the immediately following line. The resolver placed the standalone citation after the inserted source excerpt, and discarded repeated standalone markers after the first excerpt.
+
+Two regression tests reproduced the prompt mismatch and the citation association defect. The prompt now asks for the marker at the end of the supported paragraph. The resolver places standalone citations immediately after the claim and retains every repeated citation while inserting the source excerpt once. The cache format version is now 5 so prior output is not reused.
+
+The new regression tests and focused composer, cache, and preflight tests pass. The full Python suite after this follow-up passed 2664 tests with one skipped in 201.00 seconds. Ruff check, Ruff format check, path-specific mypy, and `git diff --check` also passed.

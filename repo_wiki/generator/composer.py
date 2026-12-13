@@ -515,9 +515,9 @@ class LLMPageComposer:
         if not excerpts:
             return "No source excerpt available. 缺失信息集中写入待确认。"
         instructions = (
-            "每个事实句或关键列表项末尾紧跟该论点对应的引用，如 <cite>S1</cite>。"
-            "程序会展开为真实路径和行号。来源块不能代替句内引用。"
-            "选取能解释关键判断或数据变化的片段，在对应段后单独一行写 <!-- source:S1 -->，"
+            "每个事实句或关键列表项末尾紧跟该论点对应的来源标记，如 `<!-- source:S1 -->`。"
+            "程序会展开为真实路径和行号。来源片段不能代替论点旁的引用。"
+            "选取能解释关键判断或数据变化的片段，在对应段落末尾同一行写来源标记，不要单独成行。"
             "程序将插入该编号下的原文。说明输入、分支条件及可观察的结果。"
             "仅引用直接支持论点的片段；对无法核实的细节在待确认中记一次。"
         )
@@ -557,10 +557,11 @@ class LLMPageComposer:
                 source = sources[key]
                 if not source.block:
                     raise ValueError(f"No source text for {key}")
+                citation_line = f"<cite>{source.citation}</cite>\n"
                 if key in inserted:
-                    lines[number - 1] = ""
+                    lines[number - 1] = citation_line
                 else:
-                    lines[number - 1] = f"\n{source.block}\n\n<cite>{source.citation}</cite>\n"
+                    lines[number - 1] = f"{citation_line}\n{source.block}\n"
                     inserted.add(key)
                 continue
 
