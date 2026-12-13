@@ -761,8 +761,9 @@ class RepositoryScanner:
                 paths = re.findall(r"['\"]([^'\"]+)['\"]", path_args)
                 verbs = resource_verbs.get(handler) or {"GET"}
                 for path_expr in paths:
-                    for method in sorted(verbs):
-                        if method in _HTTP_METHODS:
+                    for verb in sorted(verbs):
+                        method = _HTTP_METHOD_LITERALS.get(verb)
+                        if method is not None:
                             endpoints.append(
                                 Endpoint(
                                     method=method,
