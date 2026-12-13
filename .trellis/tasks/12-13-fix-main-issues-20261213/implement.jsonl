@@ -1,0 +1,6 @@
+{"file": "repo_wiki/llm/config.py", "reason": "LLM defaults"}
+{"file": "repo_wiki/generator/composer.py", "reason": "reasoning max_tokens"}
+{"file": "repo_wiki/scanner/repository_scanner.py", "reason": "endpoints + doc_path"}
+{"file": "ci/scripts/decision.sh", "reason": "bc-free compare"}
+{"ts": "2026-12-13T16:50:00+08:00", "event": "accept_round", "base": "be7186d", "changes": ["find_tool_checkout_root", "preflight chat/completions + M3 probe tokens", "tests"], "live": {"llm_calls": 81, "fallback_pages": 4, "verify_grade": "WARN", "hard_fails": 0}, "pytest": {"passed": 2584, "skipped": 9, "failed": 0}}
+{"ts": "2026-12-13T17:50:00+08:00", "event": "accept_round2_offline", "base": "c4c933f", "strict_hard_before": 10, "strict_hard_after": 6, "remaining": ["qoder-quality-artifacts", "qoder-claim-citation-coverage", "qoder-citation-presence", "qoder-citation-granularity", "qoder-page-dumps", "qoder-prose-density"]}

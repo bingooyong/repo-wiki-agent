@@ -302,6 +302,57 @@ def _safe_relative_path(value: str, *, markdown_only: bool = False) -> bool:
     return not markdown_only or path.suffix.lower() == ".md"
 
 
+def _owner_unidentified_warnings(
+    meta_dir: Path, content_dir: Path | None = None
+) -> list[dict[str, str]]:
+    """Emit UNIDENTIFIED_OWNER only for services that truly lack an owner page.
+
+    Do not blanket-warn every named service: if a page already maps the identifier
+    with owner language, the reader can find the owner page and no warning is needed.
+    """
+    import json
+
+    from repo_wiki.verifier.ownership_coverage import page_has_owner_or_warning
+
+    warnings: list[dict[str, str]] = []
+    inv_path = meta_dir / "source-inventory.json"
+    if not inv_path.exists():
+        return warnings
+    try:
+        data = json.loads(inv_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return warnings
+    services = data.get("services") if isinstance(data, dict) else None
+    if not isinstance(services, list):
+        return warnings
+
+    pages: list[str] = []
+    if content_dir is not None and content_dir.exists():
+        pages = [
+            page.read_text(encoding="utf-8", errors="ignore") for page in content_dir.rglob("*.md")
+        ]
+
+    seen: set[str] = set()
+    for item in services:
+        if not isinstance(item, dict):
+            continue
+        name = item.get("name") or item.get("service_id") or item.get("id")
+        if not isinstance(name, str) or not name.strip() or name in seen:
+            continue
+        seen.add(name)
+        identifier = name.strip()
+        if pages and any(page_has_owner_or_warning(page, identifier)[0] for page in pages):
+            continue
+        warnings.append(
+            {
+                "code": "UNIDENTIFIED_OWNER",
+                "kind": "service",
+                "identifier": identifier,
+            }
+        )
+    return warnings
+
+
 def write_generation_quality_artifacts(
     *,
     meta_dir: Path,
@@ -338,6 +389,10 @@ def write_generation_quality_artifacts(
         content_dir=content_dir,
         page_registry=page_registry,
     )
+    quality_report = dict(quality_report)
+    quality_report["warnings"] = list(
+        quality_report.get("warnings") or []
+    ) + _owner_unidentified_warnings(meta_dir, content_dir)
     return {
         "page_registry": str(_json_write(meta_dir / "page-registry.json", page_registry)),
         "evidence_index": str(_json_write(meta_dir / "evidence-index.json", evidence_index)),
@@ -352,6 +407,7 @@ def write_generation_conflict_artifacts(
     meta_dir: Path,
     reports_dir: Path,
     persist_scanner_cache: bool = True,
+    source_inventory: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Write source/docs inventories and canonical source-doc conflict reports."""
     from repo_wiki.scanner.conflict_resolver import (
@@ -361,10 +417,11 @@ def write_generation_conflict_artifacts(
     from repo_wiki.scanner.docs_scanner import scan_repository_docs_inventory
     from repo_wiki.scanner.multi_runtime_scanner_v3 import MultiRuntimeSourceScannerV3
 
-    source_inventory = MultiRuntimeSourceScannerV3(config).scan(
-        incremental=persist_scanner_cache,
-        persist_state=persist_scanner_cache,
-    )
+    if source_inventory is None:
+        source_inventory = MultiRuntimeSourceScannerV3(config).scan(
+            incremental=persist_scanner_cache,
+            persist_state=persist_scanner_cache,
+        )
     docs_inventory = scan_repository_docs_inventory(
         repo_root,
         source_inventory,

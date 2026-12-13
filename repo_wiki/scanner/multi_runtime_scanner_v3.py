@@ -24,6 +24,7 @@ from repo_wiki.orchestration.release_meta_schema import SCHEMA_VERSION_SOURCE_IN
 from repo_wiki.scanner.artifacts import is_product_source_path
 from repo_wiki.scanner.docs_scanner import extract_repository_configuration_facts
 from repo_wiki.scanner.fastapi_routes import FastAPIEndpoint, extract_fastapi_endpoints
+from repo_wiki.scanner.flask_routes import extract_flask_endpoints
 from repo_wiki.scanner.repository_scanner import RepositoryScanner
 
 # ---------------------------------------------------------------------------
@@ -203,6 +204,66 @@ def _scan_python(text: str, rel: str, record: FileScanRecord) -> None:
                 "evidence_path": rel,
             }
         )
+
+
+def _extract_flask_api_surfaces(python_files: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """Extract Flask @app.route and Flask-RESTful add_resource endpoints."""
+    return [
+        {
+            "runtime": "python",
+            "method": endpoint.method,
+            "path": endpoint.path,
+            "handler": endpoint.handler,
+            "evidence_path": endpoint.file_path,
+            "file_path": endpoint.file_path,
+        }
+        for endpoint in extract_flask_endpoints(python_files)
+    ]
+
+
+def _with_full_repo_flask_surfaces(
+    cached_records: dict[str, dict[str, Any]],
+    python_files: list[tuple[str, str]],
+) -> dict[str, dict[str, Any]]:
+    """Merge repo-wide Flask/Flask-RESTful surfaces into per-file records."""
+    surfaces = _extract_flask_api_surfaces(python_files)
+    if not surfaces:
+        return cached_records
+    by_file: dict[str, list[dict[str, Any]]] = {}
+    for item in surfaces:
+        by_file.setdefault(str(item.get("evidence_path") or ""), []).append(item)
+
+    overlayed: dict[str, dict[str, Any]] = {}
+    for path, record in cached_records.items():
+        extra = by_file.get(path)
+        if not extra:
+            overlayed[path] = record
+            continue
+        copied = dict(record)
+        existing = record.get("api_surfaces", [])
+        # Dedup by method+path
+        seen = {(str(i.get("method")), str(i.get("path"))) for i in existing}
+        merged = list(existing)
+        for item in extra:
+            key = (str(item.get("method")), str(item.get("path")))
+            if key not in seen:
+                seen.add(key)
+                merged.append(item)
+        copied["api_surfaces"] = merged
+        overlayed[path] = copied
+    # Orphan surfaces (evidence file missing from cache): attach to first path
+    missing_files = [p for p in by_file if p and p not in overlayed]
+    for path in missing_files:
+        overlayed[path] = {
+            "path": path,
+            "services": [],
+            "api_surfaces": by_file[path],
+            "data_models": [],
+            "frontend_callers": [],
+            "deployment": [],
+            "tests": [],
+        }
+    return overlayed
 
 
 def _record_has_fastapi_service(record: dict[str, Any]) -> bool:
@@ -597,6 +658,7 @@ class MultiRuntimeSourceScannerV3:
         deployment_assets: list[dict[str, Any]] = []
         tests: list[dict[str, Any]] = []
         inventory_records = _with_full_repo_fastapi_surfaces(cached_records, python_files)
+        inventory_records = _with_full_repo_flask_surfaces(inventory_records, python_files)
 
         for _path, rec in sorted(inventory_records.items()):
             _merge_lists(services, rec.get("services", []))

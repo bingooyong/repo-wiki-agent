@@ -35,6 +35,10 @@ def preserve_manual_regions(old: str, markdown: str) -> str:
 
 
 def write_generated_markdown(path: Path, markdown: str, previous: Path | None = None) -> None:
+    from repo_wiki.generator.io import is_protected_self_checkout_file
+
+    if is_protected_self_checkout_file(path):
+        return
     existing = path.read_bytes() if path.is_file() else None
     original = existing
     if original is None and previous is not None and previous.is_file():

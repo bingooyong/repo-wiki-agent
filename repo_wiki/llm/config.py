@@ -165,8 +165,24 @@ def resolve_llm_config(
     if resolved.get("provider") == "minimax":
         if resolved.get("api_key_env") == "OPENAI_API_KEY":
             resolved["api_key_env"] = "MINIMAX_API_KEY"
-        if resolved.get("model") == "gpt-4o-mini":
-            resolved["model"] = "abab6-chat"
+        # Remap leftover OpenAI default model to MiniMax-M3. Explicit model from
+        # YAML / APP_LLM_MINIMAX_MODEL / CLI is preserved.
+        model_explicit = bool(
+            (config and config.get("model") is not None)
+            or (cli_overrides and cli_overrides.get("model") is not None)
+            or ("model" in env_overrides)
+        )
+        if not model_explicit and resolved.get("model") == "gpt-4o-mini":
+            resolved["model"] = "MiniMax-M3"
+        if not resolved.get("base_url"):
+            resolved["base_url"] = "https://api.minimaxi.com/v1"
+        # MiniMax-M3 needs a larger completion budget and longer timeout; keep any
+        # value already raised above the legacy OpenAI-shaped defaults.
+        if str(resolved.get("model") or "") == "MiniMax-M3":
+            if float(resolved.get("timeout") or 0) <= 60.0:
+                resolved["timeout"] = 180.0
+            if int(resolved.get("max_tokens") or 0) <= 4096:
+                resolved["max_tokens"] = 16384
 
     return LLMProviderConfig.model_validate(resolved), warnings
 

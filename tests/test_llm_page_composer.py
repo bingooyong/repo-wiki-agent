@@ -356,9 +356,9 @@ class TestLLMPageComposer:
         composer = create_composer(provider=provider, llm_config=llm_config)
         resolved = composer._resolve_request_max_tokens()
         assert resolved != 1400
-        assert resolved == 8192
+        # MiniMax-M3 uses a reasoning-model floor (>=16384) so content is not starved.
+        assert resolved >= 16384
         assert resolved >= 4096
-        assert resolved <= llm_config.max_tokens
 
     def test_mock_provider_compact_max_tokens_keeps_small_cap(
         self, monkeypatch: pytest.MonkeyPatch

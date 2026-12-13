@@ -64,7 +64,7 @@ class MinimaxProvider(LLMProvider):
             # entry raises here. Surface an actionable, secret-free error.
             self._client = create_async_client(
                 self._config,
-                default_base_url="https://api.minimax.chat/v1",
+                default_base_url="https://api.minimaxi.com/v1",
                 headers=headers,
             )
         return self._client
@@ -85,10 +85,12 @@ class MinimaxProvider(LLMProvider):
         try:
             if self._uses_anthropic_compatible_api():
                 return await self._chat_anthropic_compatible(request)
+            if self._uses_openai_compatible_api():
+                return await self._chat_openai_compatible(request)
 
             client = self._get_client()
 
-            # Build request payload for Minimax
+            # Build request payload for Minimax legacy native API
             payload: dict[str, Any] = {
                 "model": request.model,
                 "messages": [self._format_message(m) for m in request.messages],
@@ -152,6 +154,77 @@ class MinimaxProvider(LLMProvider):
 
     def _uses_anthropic_compatible_api(self) -> bool:
         return bool(self._config.base_url and "/anthropic" in self._config.base_url.rstrip("/"))
+
+    def _uses_openai_compatible_api(self) -> bool:
+        """True for OpenAI-style MiniMax endpoints (e.g. https://api.minimaxi.com/v1).
+
+        Those hosts expect ``/chat/completions``, not the legacy
+        ``/text/chatcompletion_v2`` path.
+        """
+        if self._uses_anthropic_compatible_api():
+            return False
+        base = (self._config.base_url or "").rstrip("/")
+        if not base:
+            # Default client base is the OpenAI-compatible MiniMax host.
+            return True
+        return base.endswith("/v1") or base.endswith("/v1/")
+
+    async def _chat_openai_compatible(self, request: ChatRequest) -> ChatResponse:
+        """Send a request to MiniMax's OpenAI-compatible Chat Completions API."""
+        try:
+            client = self._get_client()
+            payload: dict[str, Any] = {
+                "model": request.model,
+                "messages": [self._format_message(m) for m in request.messages],
+                "max_tokens": request.max_tokens,
+                "temperature": request.temperature,
+            }
+            response = await client.post("/chat/completions", json=payload)
+            if response.status_code == 401:
+                raise NonRetryableError(
+                    message="Authentication failed - check API key",
+                    code=ErrorCode.AUTH_FAILURE,
+                    details={"status": 401},
+                )
+            if response.status_code == 403:
+                raise NonRetryableError(
+                    message="Forbidden - check API key permissions",
+                    code=ErrorCode.AUTH_FAILURE,
+                    details={"status": 403},
+                )
+            if response.status_code == 429:
+                raise RetryableError(
+                    message="Rate limit exceeded",
+                    code=ErrorCode.RATE_LIMIT,
+                    details={"status": 429},
+                )
+            if response.status_code >= 500:
+                raise RetryableError(
+                    message=f"Server error: {response.status_code}",
+                    code=ErrorCode.SERVER_ERROR,
+                    details={"status": response.status_code},
+                )
+            if response.status_code != 200:
+                error_data = response.json() if response.content else {}
+                raise NonRetryableError(
+                    message=error_data.get("error", {}).get(
+                        "message", f"Request failed: {response.status_code}"
+                    ),
+                    code=ErrorCode.UNKNOWN,
+                    details={"status": response.status_code, "response": error_data},
+                )
+            return self._parse_response(response.json(), request.model)
+        except httpx.TimeoutException as exc:
+            raise RetryableError(
+                message=f"Request timeout after {self._config.timeout}s",
+                code=ErrorCode.TIMEOUT,
+                details={"timeout": self._config.timeout},
+            ) from exc
+        except httpx.NetworkError as exc:
+            raise RetryableError(
+                message=f"Network error: {exc}",
+                code=ErrorCode.NETWORK_ERROR,
+            ) from exc
 
     async def _chat_anthropic_compatible(self, request: ChatRequest) -> ChatResponse:
         """Send a request to MiniMax's Anthropic-compatible Messages API."""
@@ -350,8 +423,8 @@ class MinimaxProvider(LLMProvider):
 
 def create_minimax_provider(
     api_key_env: str = "MINIMAX_API_KEY",
-    model: str = "abab6-chat",
-    base_url: str | None = None,
+    model: str = "MiniMax-M3",
+    base_url: str | None = "https://api.minimaxi.com/v1",
     **kwargs: Any,
 ) -> MinimaxProvider:
     """Create a Minimax provider with configuration.

@@ -117,3 +117,26 @@ It validated field format only. Now protocol consistency is always checked; live
 
 ### Mistake: marking mock or fallback runs READY
 Mock prose is synthetic; fallback prose is rule-only. Both are process artifacts. READY requires real-LLM share ≥ min plus quality gates.
+
+## Generation call budget
+
+### Scope
+
+One qoder-like run shares a budget across all concurrent pages and retries. The live configuration probe precedes composition.
+
+### Signature and accounting
+
+`chat_with_retry(provider, request, retry_config=None, *, budget=None)` calls `ChatBudget.reserve()` immediately before each `provider.chat`. The optional `REPO_WIKI_LLM_REAL_MAX_CALLS` cap counts those calls. Both `llm_call_count` and `provider_attempt_count` include failed attempts. Cache hits consume zero calls.
+
+### Error cases
+
+| Condition | Result |
+| --- | --- |
+| Two calls allowed, disconnect then success | One generated page, two calls, zero failed pages |
+| Zero calls allowed | Fallback with the attempt limit as reason |
+| Composer returns a transient composition error or times out | Up to two additional page attempts within the shared budget |
+| Insufficient prose | Page-local rejection without consuming the provider failure budget |
+
+### Regression checks
+
+Counting queued pages inflates usage when the circuit opens and misses transport retries. Reserve at dispatch time inside the retry loop. Run `pytest tests/test_compose_circuit_break.py tests/test_llm_compose_retry.py` and assert exact provider calls under parallel retries and returned errors.

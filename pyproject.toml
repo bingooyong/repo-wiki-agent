@@ -26,6 +26,7 @@ dev = [
   "pytest-cov>=4.1",
   "ruff>=0.1",
   "mypy>=1.8",
+  "types-pyyaml>=6.0.12.20261206",
 ]
 vector = ["chromadb>=0.5.0"]
 

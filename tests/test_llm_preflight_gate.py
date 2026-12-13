@@ -289,6 +289,7 @@ def test_probe_is_minimal_and_timeout_capped() -> None:
     result = run_preflight(_config(timeout=60.0), transport=httpx.MockTransport(handler))
 
     assert seen["path"] == "/v1/chat/completions"
+    # Non-reasoning default (_config uses MiniMax-M2.7): probe budget stays fixed at 8.
     assert seen["payload"]["max_tokens"] == PROBE_MAX_TOKENS == 8
     assert len(seen["payload"]["messages"]) == 1
     assert result.probe_timeout_seconds == PROBE_TIMEOUT_CAP_SECONDS == 15.0
@@ -931,3 +932,49 @@ def test_force_mock_env_is_not_blocked_by_preflight(
     assert manifest["metadata"]["preflight_status"] == STATUS_SKIPPED_MOCK
     assert manifest["readiness_state"] == "NOT_READY"
     assert "MOCK_LLM_RUN" in manifest["readiness_reasons"]
+
+
+def test_preflight_probe_uses_openai_chat_completions_for_minimaxi_v1():
+    from repo_wiki.llm.config import LLMProviderConfig
+    from repo_wiki.llm.preflight import probe_request_spec
+
+    cfg = LLMProviderConfig(
+        provider="minimax",
+        model="MiniMax-M3",
+        base_url="https://api.minimaxi.com/v1",
+        api_key_env="APP_LLM_MINIMAX_API_KEY",
+    )
+    path, payload = probe_request_spec(cfg)
+    assert path == "/chat/completions"
+    assert "chatcompletion_v2" not in path
+
+
+def test_preflight_probe_max_tokens_for_non_reasoning_stays_minimal():
+    """Ordinary chat models must keep the fixed probe budget of 8 (not raised)."""
+    from repo_wiki.llm.config import LLMProviderConfig
+    from repo_wiki.llm.preflight import PROBE_MAX_TOKENS, probe_max_tokens_for, probe_request_spec
+
+    cfg = LLMProviderConfig(
+        provider="openai",
+        model="MiniMax-M2.7",
+        base_url="https://api.minimaxi.com/v1",
+        api_key_env="APP_LLM_MINIMAX_API_KEY",
+    )
+    assert probe_max_tokens_for(cfg) == PROBE_MAX_TOKENS == 8
+    _path, payload = probe_request_spec(cfg)
+    assert payload["max_tokens"] == 8
+
+
+def test_preflight_probe_max_tokens_for_minimax_m3_allows_reasoning_headroom():
+    from repo_wiki.llm.config import LLMProviderConfig
+    from repo_wiki.llm.preflight import probe_max_tokens_for, probe_request_spec
+
+    cfg = LLMProviderConfig(
+        provider="minimax",
+        model="MiniMax-M3",
+        base_url="https://api.minimaxi.com/v1",
+        api_key_env="APP_LLM_MINIMAX_API_KEY",
+    )
+    assert probe_max_tokens_for(cfg) >= 256
+    _path, payload = probe_request_spec(cfg)
+    assert payload["max_tokens"] >= 256

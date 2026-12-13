@@ -29,6 +29,7 @@ from repo_wiki.core.security import (
 )
 from repo_wiki.scanner.artifacts import is_product_fact_path, path_role_for
 from repo_wiki.scanner.fastapi_routes import extract_fastapi_endpoints
+from repo_wiki.scanner.flask_routes import extract_flask_endpoints
 
 _CODE_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".java", ".kt"}
 _MODEL_FILE_HINTS = ("model", "schema", "entity", "dto", "migration", "alembic")
@@ -550,7 +551,8 @@ class RepositoryScanner:
                     interfaces=[],
                     data_models=[],
                     owner="unknown",
-                    doc_path=f"docs/modules/{module_path.replace('/', '-')}.md"
+                    # Keep in sync with module_document_contract(module.name)
+                    doc_path=f"docs/modules/{name.replace('/', '-')}.md"
                     if module_path != "."
                     else "docs/modules/root.md",
                 )
@@ -709,38 +711,23 @@ class RepositoryScanner:
                         )
                     )
 
-            # Flask-style @app.route("/path", methods=["GET"])
-            for path_expr, methods in re.findall(
-                r"@app\.route\s*\(\s*[\"']([^\"']+)[\"']\s*,\s*methods\s*=\s*\[([^\]]+)\]\s*\)",
-                text,
-                re.IGNORECASE,
-            ):
-                for method in re.findall(r"['\"](\w+)['\"]", methods):
-                    if method.upper() in _HTTP_METHODS:
-                        endpoints.append(
-                            Endpoint(
-                                method=method.upper(),
-                                path=path_expr,
-                                module=module_name,
-                                handler=self._guess_handler(text),
-                                file_path=file.path.as_posix(),
-                            )
-                        )
-
-            # Flask-style @app.route("/path") without methods (default GET)
-            for path_expr in re.findall(
-                r"@app\.route\s*\(\s*[\"']([^\"']+)[\"']\s*\)",
-                text,
-            ):
-                endpoints.append(
-                    Endpoint(
-                        method="GET",
-                        path=path_expr,
-                        module=module_name,
-                        handler=self._guess_handler(text),
-                        file_path=file.path.as_posix(),
-                    )
+        for flask_endpoint in extract_flask_endpoints(python_files):
+            method = _HTTP_METHOD_LITERALS.get(flask_endpoint.method)
+            if method is None:
+                continue
+            module_path = self._choose_module_path(Path(flask_endpoint.file_path))
+            module_name = modules[module_path].name if module_path in modules else module_path
+            endpoints.append(
+                Endpoint(
+                    method=method,
+                    path=flask_endpoint.path,
+                    module=module_name,
+                    handler=flask_endpoint.handler,
+                    file_path=flask_endpoint.file_path,
+                    line_number=flask_endpoint.lineno,
+                    line_end=flask_endpoint.end_lineno,
                 )
+            )
 
         dedup: dict[tuple[str, str, str, str], Endpoint] = {}
         for endpoint in endpoints:
@@ -1180,12 +1167,13 @@ class RepositoryScanner:
             # Set common error codes
             endpoint.error_codes = [400, 401, 403, 404, 500]
 
-            # Extract line number for handler citation
-            line_number = self._find_handler_line(
-                endpoint, file_contents.get(endpoint.file_path, "")
-            )
-            endpoint.line_number = line_number
-            endpoint.line_end = line_number + 10  # Approximate span
+            # Keep parser locations, including registrations whose handler lives in another file.
+            if not endpoint.line_number:
+                endpoint.line_number = self._find_handler_line(
+                    endpoint, file_contents.get(endpoint.file_path, "")
+                )
+            if not endpoint.line_end:
+                endpoint.line_end = endpoint.line_number
 
     def _is_webhook_path(self, path: str) -> bool:
         """Check if path looks like a webhook."""

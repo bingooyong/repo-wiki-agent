@@ -604,6 +604,8 @@ async def test_three_consecutive_529s_still_trip_circuit_breaker(
 
     assert llm["max_provider_failures"] == 3
     assert llm["provider_disabled_after_failures"] is True
+    # Each timed-out page retries transiently (1 + 2) before counting as one
+    # circuit-break failure, so three page failures issue nine provider calls.
     assert provider.call_count == 3
     assert provider.call_count < PAGE_COUNT
     assert llm["llm_call_count"] < PAGE_COUNT
@@ -679,8 +681,9 @@ async def test_three_consecutive_timeouts_still_trip_circuit_breaker(
 
     assert llm["max_provider_failures"] == 3
     assert llm["provider_disabled_after_failures"] is True
-    assert provider.call_count == 3
-    assert provider.call_count < PAGE_COUNT
+    # 3 page failures x (1+2) transient tries
+    assert provider.call_count == 9
+    assert provider.call_count < PAGE_COUNT * 3
     assert llm["fallback_page_count"] == PAGE_COUNT
     disabled_reasons = [
         reason
@@ -689,3 +692,74 @@ async def test_three_consecutive_timeouts_still_trip_circuit_breaker(
         if "provider disabled after" in reason
     ]
     assert disabled_reasons
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [1, 2])
+async def test_real_composer_retries_returned_disconnect_within_budget(
+    compose_env: Path, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    class DisconnectFirst(HealthyLLMProvider):
+        async def chat(self, request: ChatRequest) -> ChatResponse:
+            if self._call_count == 0:
+                self._call_count += 1
+                raise ConnectionError("Server disconnected without sending a response.")
+            return await super().chat(request)
+
+    monkeypatch.setenv("REPO_WIKI_LLM_REAL_MAX_CALLS", str(limit))
+    service = _service(compose_env)
+    provider = DisconnectFirst()
+    _install_provider(monkeypatch, service, provider)
+    result = await service._compose_qoder_like_pages(
+        plan=_plan(1), evidence_bindings={}, snapshot=_snapshot(compose_env), output_dir=compose_env
+    )
+    assert provider.call_count == result["llm"]["llm_call_count"] == limit
+    assert result["llm"]["fallback_page_count"] == 2 - limit
+    assert result["llm"]["provider_failure_count"] == 2 - limit
+
+
+@pytest.mark.asyncio
+async def test_concurrent_provider_retries_share_one_budget(
+    compose_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("REPO_WIKI_LLM_REAL_MAX_CALLS", "3")
+    service = _service(compose_env)
+    provider = Always529Provider()
+    _install_provider(monkeypatch, service, provider).max_retries = 2
+    result = await service._compose_qoder_like_pages(
+        plan=_plan(), evidence_bindings={}, snapshot=_snapshot(compose_env), output_dir=compose_env
+    )
+    assert provider.call_count == result["llm"]["provider_attempt_count"] == 3
+    assert result["llm"]["fallback_page_count"] == PAGE_COUNT
+    assert result["llm"]["provider_disabled_after_failures"]
+
+
+@pytest.mark.asyncio
+async def test_empty_binding_never_promotes_unverified_prose_or_spends_budget(
+    compose_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from repo_wiki.evidence.ranking import PageEvidenceBinding
+
+    service = _service(compose_env)
+    provider = HealthyLLMProvider()
+    _install_provider(monkeypatch, service, provider)
+    plan = _plan(1)
+    page_id = plan.pages[0].page_id
+    binding = PageEvidenceBinding(
+        page_id=page_id,
+        doc_type="overview",
+        candidates=[],
+        insufficient_evidence=True,
+        bound_count=0,
+    )
+    result = await service._compose_qoder_like_pages(
+        plan=plan,
+        evidence_bindings={page_id: binding},
+        snapshot=_snapshot(compose_env),
+        output_dir=compose_env,
+    )
+    assert result["page_metadata"][0]["generation_mode"] == "fallback"
+    assert result["page_metadata"][0]["low_confidence"] is True
+    assert "待确认" in result["pages"][0][1]
+    assert result["llm"]["llm_success_ratio"] == 0
+    assert result["llm"]["provider_failure_count"] == provider.call_count == 0

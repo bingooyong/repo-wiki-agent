@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+from unittest.mock import AsyncMock
+
+import httpx
 import pytest
 
 from repo_wiki.llm import (
@@ -14,6 +18,7 @@ from repo_wiki.llm import (
     create_mock_provider,
     resolve_llm_config,
 )
+from repo_wiki.llm.models import ErrorCode, NonRetryableError, RetryableError
 
 
 class TestOpenAICompatibleProvider:
@@ -84,6 +89,35 @@ class TestOpenAICompatibleProvider:
 class TestMinimaxProvider:
     """Tests for MinimaxProvider."""
 
+    @pytest.mark.parametrize(
+        ("failure", "error_type", "code"),
+        [
+            (401, NonRetryableError, ErrorCode.AUTH_FAILURE),
+            (403, NonRetryableError, ErrorCode.AUTH_FAILURE),
+            (400, NonRetryableError, ErrorCode.UNKNOWN),
+            (429, RetryableError, ErrorCode.RATE_LIMIT),
+            (503, RetryableError, ErrorCode.SERVER_ERROR),
+            (httpx.ReadTimeout("timeout"), RetryableError, ErrorCode.TIMEOUT),
+            (httpx.ConnectError("offline"), RetryableError, ErrorCode.NETWORK_ERROR),
+        ],
+    )
+    def test_default_chat_error_handling(self, failure, error_type, code, monkeypatch):
+        provider = create_minimax_provider()
+        client = AsyncMock(spec=httpx.AsyncClient)
+        monkeypatch.setattr(provider, "_client", client)
+        if isinstance(failure, int):
+            client.post.return_value = httpx.Response(
+                failure, json={"error": {"message": "bad request"}}
+            )
+        else:
+            client.post.side_effect = failure
+
+        request = ChatRequest(model="MiniMax-M3", messages=[ChatMessage(role="user", content="Hi")])
+        with pytest.raises(error_type) as caught:
+            asyncio.run(provider.chat(request))
+        assert caught.value.code == code
+        assert client.post.await_args.args == ("/chat/completions",)
+
     @pytest.fixture
     def config(self) -> LLMProviderConfig:
         """Create test configuration."""
@@ -150,8 +184,9 @@ class TestCreateMinimaxProvider:
         """Test create_minimax_provider with defaults."""
         provider = create_minimax_provider()
         assert provider.name == "minimax"
-        assert provider._config.model == "abab6-chat"
+        assert provider._config.model == "MiniMax-M3"
         assert provider._config.api_key_env == "MINIMAX_API_KEY"
+        assert provider._config.base_url == "https://api.minimaxi.com/v1"
 
     def test_create_with_custom_model(self) -> None:
         """Test create_minimax_provider with custom model."""

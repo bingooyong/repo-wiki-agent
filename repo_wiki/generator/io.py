@@ -9,6 +9,80 @@ from pathlib import Path
 from typing import Any
 
 
+def tool_source_root() -> Path:
+    """Root of the checkout/installation that provides the running repo_wiki package."""
+    return Path(__file__).resolve().parents[2]
+
+
+_TOOL_CHECKOUT_MARKER = Path("repo_wiki") / "generator" / "io.py"
+_TRACKED_CACHE: dict[Path, frozenset[str]] = {}
+
+
+def _tracked_files(root: Path) -> frozenset[str]:
+    cached = _TRACKED_CACHE.get(root)
+    if cached is not None:
+        return cached
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z"],
+            capture_output=True,
+            check=False,
+        )
+        tracked = (
+            frozenset(p for p in proc.stdout.decode("utf-8", "replace").split(chr(0)) if p)
+            if proc.returncode == 0
+            else frozenset()
+        )
+    except OSError:
+        tracked = frozenset()
+    _TRACKED_CACHE[root] = tracked
+    return tracked
+
+
+def find_tool_checkout_root(path: Path) -> Path | None:
+    """Return the nearest ancestor that looks like a repo-wiki-agent git checkout.
+
+    Detection is based on the *write target* tree, not on where the running
+    package was imported from. That way an install from checkout A writing
+    into checkout B still protects B's tracked docs.
+    """
+    try:
+        cur = Path(path).resolve()
+    except OSError:
+        return None
+    if cur.is_file():
+        cur = cur.parent
+    for parent in (cur, *cur.parents):
+        if (parent / _TOOL_CHECKOUT_MARKER).is_file() and (
+            (parent / ".git").exists() or (parent / ".git").is_file()
+        ):
+            return parent
+    return None
+
+
+def is_protected_self_checkout_file(path: Path) -> bool:
+    """True when writing path would rewrite a tracked file in a tool checkout.
+
+    Running init/index/generate against any repo-wiki-agent checkout must not
+    modify that checkout's tracked files, even when the running repo-wiki
+    binary/package comes from a different install or checkout. Normal target
+    repositories (no tool marker) still receive generated docs.
+    """
+    root = find_tool_checkout_root(Path(path))
+    if root is None:
+        return False
+    try:
+        resolved = Path(path).resolve()
+        rel = resolved.relative_to(root).as_posix()
+    except (OSError, ValueError):
+        return False
+    if not resolved.exists():
+        return False
+    return rel in _tracked_files(root)
+
+
 def ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
@@ -20,6 +94,8 @@ def read_text(path: Path, default: str = "") -> str:
 
 
 def write_text(path: Path, content: str) -> None:
+    if is_protected_self_checkout_file(path):
+        return
     ensure_dir(path.parent)
     path.write_text(content, encoding="utf-8")
 
@@ -34,6 +110,8 @@ def read_json(path: Path, default: Any) -> Any:
 
 
 def write_json(path: Path, payload: Any) -> None:
+    if is_protected_self_checkout_file(path):
+        return
     ensure_dir(path.parent)
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8"
