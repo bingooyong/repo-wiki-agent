@@ -1367,46 +1367,14 @@ class RepoWikiService:
                 )
 
         async def compose_job(job: dict[str, Any]) -> dict[str, Any]:
-            page = job["page"]
-            attempt_no = job["attempt_no"]
-            info(
-                "llm page started "
-                f"attempt={attempt_no}/{max_real_provider_calls or 'unlimited'} "
-                f"page_id={page.page_id} title={page.title}"
+            job = dict(job)
+            job["attempt_total"] = max_real_provider_calls or "unlimited"
+            return await self._compose_job_with_transient_retries(
+                job,
+                compose_once=composer.compose_page,
+                page_timeout_seconds=page_timeout_seconds,
+                max_transient_retries=2,
             )
-            try:
-                output = await asyncio.wait_for(
-                    composer.compose_page(job["input_data"]),
-                    timeout=page_timeout_seconds,
-                )
-                info(
-                    "llm page completed "
-                    f"attempt={attempt_no} page_id={page.page_id} "
-                    f"tokens={output.tokens_used} rejected={output.rejected}"
-                )
-                return {"status": "ok", "job": job, "output": output}
-            except TimeoutError:
-                info(
-                    "llm page timeout "
-                    f"attempt={attempt_no} page_id={page.page_id} "
-                    f"timeout={page_timeout_seconds:.1f}s"
-                )
-                return {
-                    "status": "error",
-                    "job": job,
-                    "reason": f"LLM page timeout after {page_timeout_seconds:.1f}s",
-                }
-            except Exception as exc:  # pragma: no cover - provider-specific defensive path
-                info(
-                    "llm page failed "
-                    f"attempt={attempt_no} page_id={page.page_id} "
-                    f"error={type(exc).__name__}: {str(exc)[:160]}"
-                )
-                return {
-                    "status": "error",
-                    "job": job,
-                    "reason": f"{type(exc).__name__}: {str(exc)[:300]}",
-                }
 
         def record_compose_result(result: dict[str, Any]) -> None:
             nonlocal llm_call_count, actual_tokens, provider_failure_count
@@ -1780,10 +1748,15 @@ class RepoWikiService:
         if evidence["files"]:
             for item in evidence["files"][:6]:
                 lines.append(
-                    f"- `{item['path']}`：关联符号 `{item['symbol']}`，覆盖第 {item['line_start']}-{item['line_end']} 行。"
+                    f"- `{item['path']}`：关联符号 `{item['symbol']}`，覆盖第 {item['line_start']}-{item['line_end']} 行。<cite>{item['path']}:{item['line_start']}-{item['line_end']}</cite>"
                 )
         else:
             lines.append("- 当前页面没有匹配到高置信源码片段，后续需要补充扫描规则或页面规划规则。")
+
+        if evidence["files"]:
+            lines.extend(["", "## 源码引用", ""])
+            for item in evidence["files"][:6]:
+                lines.append(f"<cite>{item['path']}:{item['line_start']}-{item['line_end']}</cite>")
 
         lines.extend(
             [
@@ -1947,6 +1920,107 @@ class RepoWikiService:
         blocks = re.findall(r"```mermaid\s*(.*?)```", content, flags=re.IGNORECASE | re.DOTALL)
         return any("erdiagram" in block.lower() for block in blocks)
 
+    def _is_transient_compose_failure(self, reason: str) -> bool:
+        text = str(reason or "").lower()
+        needles = (
+            "timeout",
+            "timed out",
+            "server disconnected",
+            "disconnected without sending",
+            "connection reset",
+            "readtimeout",
+            "connecterror",
+            "remotely closed",
+        )
+        return any(n in text for n in needles)
+
+    async def _compose_job_with_transient_retries(
+        self,
+        job: dict[str, Any],
+        *,
+        compose_once: Any,
+        page_timeout_seconds: float,
+        max_transient_retries: int = 2,
+    ) -> dict[str, Any]:
+        """Run one page compose with retries for timeout/disconnect before fallback."""
+        page = job["page"]
+        attempts = max(1, int(max_transient_retries) + 1)
+        last_reason = "compose failed"
+        for try_no in range(1, attempts + 1):
+            info(
+                "llm page started "
+                f"attempt={job.get('attempt_no')}/{job.get('attempt_total', 'unlimited')} "
+                f"page_id={page.page_id} title={page.title} transient_try={try_no}/{attempts}"
+            )
+            try:
+                output = await asyncio.wait_for(
+                    compose_once(job["input_data"]),
+                    timeout=page_timeout_seconds,
+                )
+                info(
+                    "llm page completed "
+                    f"attempt={job.get('attempt_no')} page_id={page.page_id} "
+                    f"tokens={output.tokens_used} rejected={output.rejected} "
+                    f"transient_try={try_no}"
+                )
+                return {"status": "ok", "job": job, "output": output}
+            except TimeoutError:
+                last_reason = f"LLM page timeout after {page_timeout_seconds:.1f}s"
+                info(
+                    "llm page timeout "
+                    f"attempt={job.get('attempt_no')} page_id={page.page_id} "
+                    f"timeout={page_timeout_seconds:.1f}s transient_try={try_no}/{attempts}"
+                )
+            except Exception as exc:  # pragma: no cover - provider-specific defensive path
+                last_reason = f"{type(exc).__name__}: {str(exc)[:300]}"
+                info(
+                    "llm page failed "
+                    f"attempt={job.get('attempt_no')} page_id={page.page_id} "
+                    f"error={last_reason[:160]} transient_try={try_no}/{attempts}"
+                )
+                if not self._is_transient_compose_failure(last_reason):
+                    return {"status": "error", "job": job, "reason": last_reason}
+            if try_no < attempts:
+                info(f"llm page retry scheduled page_id={page.page_id} reason={last_reason[:120]}")
+        return {"status": "error", "job": job, "reason": last_reason}
+
+    def _sanitize_invalid_repository_cites(self, content: str, binding: Any | None) -> str:
+        """Drop prose <cite> tags that are not repository path:line citations."""
+        from repo_wiki.evidence.citation_renderer import CiteBlock
+
+        candidates = list(getattr(binding, "candidates", []) or []) if binding else []
+        fallback_cite = ""
+        if candidates:
+            span = candidates[0].span
+            block = CiteBlock(span.file_path, int(span.line_start), int(span.line_end))
+            # Inner body only; outer <cite> added by replacer.
+            fallback_cite = block.render()[len("<cite>") : -len("</cite>")]
+
+        def _valid_repo_cite(body: str) -> bool:
+            raw = body.strip()
+            if not raw:
+                return False
+            if raw.lower().startswith("file://"):
+                return True
+            return bool(
+                re.fullmatch(
+                    r"[A-Za-z0-9_./\-]+\.\w+:\d+(?:-\d+)?(?:\s*\([^)]+\))?",
+                    raw,
+                )
+            )
+
+        def repl(match: re.Match[str]) -> str:
+            body = match.group(1).strip()
+            if "](file://" in body or "file://" in body:
+                return match.group(0)
+            if _valid_repo_cite(body):
+                return match.group(0)
+            if fallback_cite:
+                return f"<cite>{fallback_cite}</cite>"
+            return ""
+
+        return re.sub(r"<cite>\s*([^<]+?)\s*</cite>", repl, content, flags=re.DOTALL)
+
     def _enforce_qoder_page_contract(
         self,
         page: Any,
@@ -1960,6 +2034,11 @@ class RepoWikiService:
         content = markdown.strip() or f"# {page.title}\n"
         if not content.startswith("#"):
             content = f"# {page.title}\n\n{content}"
+
+        content = self._sanitize_invalid_repository_cites(content, binding)
+        api_endpoints = self._evidence_backed_api_endpoints(page, composition_context)
+        if api_endpoints:
+            content = self._strip_unlisted_api_method_paths(content, api_endpoints)
 
         if "## 目录" not in content and "## Table of Contents" not in content:
             h2_sections = self._extract_or_seed_h2_sections(page, content)
@@ -2238,6 +2317,30 @@ class RepoWikiService:
                     continue
             normalized.append(endpoint)
         return normalized[:25]
+
+    def _strip_unlisted_api_method_paths(
+        self,
+        content: str,
+        endpoints: list[dict[str, Any]],
+    ) -> str:
+        """Rewrite METHOD /path claims absent from evidence to UNRESOLVED_API_PATH."""
+        allowed = {
+            (str(ep.get("method") or "").upper().strip(), str(ep.get("path") or "").strip())
+            for ep in endpoints
+        }
+        pattern = re.compile(
+            r"\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+(/[-A-Za-z0-9_./{}:<>]+)",
+            re.IGNORECASE,
+        )
+
+        def repl(match: re.Match[str]) -> str:
+            method = match.group(1).upper()
+            path = match.group(2).rstrip(":.,;")
+            if (method, path) in allowed:
+                return f"{method} {path}"
+            return f"{method} UNRESOLVED_API_PATH"
+
+        return pattern.sub(repl, content)
 
     def _strip_unsupported_generic_api_claims(
         self,

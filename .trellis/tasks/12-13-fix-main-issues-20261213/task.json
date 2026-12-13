@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "Accept round on be7186d+: item8 cross-checkout target-based guard; preflight OpenAI route + M3 probe budget; live Flask generate+verify recorded (WARN soft only; 4 fallback pages). Key via APP_LLM_MINIMAX_API_KEY only.",
+  "notes": "Accept round2 offline: Flask api_surfaces; transient compose retry; cite sanitize; false-facts path/fenced/casefold; owner UNIDENTIFIED warnings. Strict hard fails 10→6; remaining need live generate.",
   "meta": {}
 }

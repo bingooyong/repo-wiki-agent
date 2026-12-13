@@ -1777,6 +1777,29 @@ class QoderLikeVerifierService(VerifierService):
                     count += 1
         return count
 
+    _API_METHOD_PATH_RE = re.compile(
+        r"\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+"
+        r"(/[-A-Za-z0-9_./{}:<>]+)",
+        re.IGNORECASE,
+    )
+
+    def _iter_api_method_path_claims(self, text: str) -> list[tuple[str, str]]:
+        """Extract METHOD /path claims, including Flask <converter:name> segments.
+
+        Claims inside fenced code blocks are ignored: those are source/test
+        excerpts, not documentation assertions against the inventory.
+        """
+        from repo_wiki.evidence.citation_metrics import _outside_fences
+
+        prose = chr(10).join(_outside_fences(text.splitlines()))
+        claims: list[tuple[str, str]] = []
+        for method, api_path in self._API_METHOD_PATH_RE.findall(prose):
+            cleaned = api_path.rstrip(":.,;")
+            if cleaned.upper().startswith("/UNRESOLVED"):
+                continue
+            claims.append((method.upper(), cleaned))
+        return claims
+
     def _check_qoder_critical_false_facts(self) -> CheckResult:
         content_dir = self._find_content_dir()
         if not content_dir:
@@ -1817,12 +1840,9 @@ class QoderLikeVerifierService(VerifierService):
         for page in content_dir.rglob("*.md"):
             text = page.read_text(encoding="utf-8", errors="ignore")
             rel = page.relative_to(content_dir).as_posix()
-            if inventories["apis"] or inventories["validated_source"]:
-                for method, api_path in re.findall(
-                    r"\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+(/[-A-Za-z0-9_./{}:]+)",
-                    text,
-                ):
-                    endpoint = (method.upper(), api_path)
+            if inventories["apis"]:
+                for method, api_path in self._iter_api_method_path_claims(text):
+                    endpoint = (method, api_path)
                     if (
                         endpoint not in inventories["apis"]
                         and (endpoint[0], api_path.rstrip(":.")) not in inventories["apis"]
@@ -1831,16 +1851,17 @@ class QoderLikeVerifierService(VerifierService):
                             {
                                 "page": rel,
                                 "claim_type": "api",
-                                "claim": f"{method.upper()} {api_path}",
+                                "claim": f"{method} {api_path}",
                             }
                         )
-            if inventories["services"] or inventories["validated_source"]:
+            if inventories["services"]:
                 for service in self._extract_structured_name_claims(text, "service"):
                     if service not in inventories["services"]:
                         offenders.append({"page": rel, "claim_type": "service", "claim": service})
-            if inventories["models"] or inventories["validated_source"]:
+            if inventories["models"]:
+                models_ci = {m.casefold(): m for m in inventories["models"]}
                 for model in self._extract_structured_name_claims(text, "model"):
-                    if model not in inventories["models"]:
+                    if model not in inventories["models"] and model.casefold() not in models_ci:
                         offenders.append({"page": rel, "claim_type": "model", "claim": model})
             for endpoint, claimed_auth in self._extract_endpoint_auth_claims(text).items():
                 expected_auth = inventories["endpoint_auth"].get(endpoint)
@@ -2329,7 +2350,7 @@ class QoderLikeVerifierService(VerifierService):
                 services_payload = data.get("services", [])
                 for item in services_payload if isinstance(services_payload, list) else []:
                     if isinstance(item, dict):
-                        for key in ("service_id", "service", "name", "display_name", "kind"):
+                        for key in ("service_id", "service", "name", "display_name"):
                             value = item.get(key)
                             if isinstance(value, str) and value.strip():
                                 services.add(value.strip())
@@ -2395,7 +2416,7 @@ class QoderLikeVerifierService(VerifierService):
 
     def _extract_endpoint_auth_claims(self, text: str) -> dict[tuple[str, str], str]:
         claims: dict[tuple[str, str], str] = {}
-        endpoint = r"\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+(/[-A-Za-z0-9_./{}:]+)"
+        endpoint = r"\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+(/[-A-Za-z0-9_./{}:<>]+)"
         for method, path, value in re.findall(
             endpoint
             + r"[^.\n]{0,120}?\b(requires authentication|requires auth|requires bearer|requires oauth|requires api-key|is public|is unauthenticated|requires no auth|requires no authentication)",

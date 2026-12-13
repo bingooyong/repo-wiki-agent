@@ -205,6 +205,129 @@ def _scan_python(text: str, rel: str, record: FileScanRecord) -> None:
         )
 
 
+_HTTP_VERBS = ("get", "post", "put", "patch", "delete", "options", "head")
+_HTTP_VERB_SET = {v.upper() for v in _HTTP_VERBS}
+
+
+def _collect_flask_resource_verbs(python_files: list[tuple[str, str]]) -> dict[str, set[str]]:
+    """Map Flask-RESTful Resource subclass -> HTTP verbs declared as methods."""
+    verbs_by_class: dict[str, set[str]] = {}
+    class_pattern = re.compile(
+        r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\bResource\b[^)]*\)\s*:(.*?)(?=\nclass\s|\Z)",
+        re.DOTALL,
+    )
+    for _rel, text in python_files:
+        for class_name, body in class_pattern.findall(text):
+            verbs: set[str] = set()
+            for verb in _HTTP_VERBS:
+                if re.search(rf"^\s+def\s+{verb}\s*\(", body, re.MULTILINE):
+                    verbs.add(verb.upper())
+            if verbs:
+                verbs_by_class[class_name] = verbs
+    return verbs_by_class
+
+
+def _extract_flask_api_surfaces(python_files: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """Extract Flask @app.route and Flask-RESTful add_resource endpoints."""
+    verbs_by_class = _collect_flask_resource_verbs(python_files)
+    surfaces: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+
+    def add(method: str, path: str, handler: str, evidence_path: str) -> None:
+        method_u = method.upper()
+        if method_u not in _HTTP_VERB_SET:
+            return
+        key = (method_u, path, evidence_path)
+        if key in seen:
+            return
+        seen.add(key)
+        surfaces.append(
+            {
+                "runtime": "python",
+                "method": method_u,
+                "path": path,
+                "handler": handler,
+                "evidence_path": evidence_path,
+                "file_path": evidence_path,
+            }
+        )
+
+    for rel, text in python_files:
+        for path_expr, methods in re.findall(
+            r"@app\.route\s*\(\s*[\"']([^\"']+)[\"']\s*,\s*methods\s*=\s*\[([^\]]+)\]\s*\)",
+            text,
+            re.IGNORECASE,
+        ):
+            for method in re.findall(r"['\"](\w+)['\"]", methods):
+                add(method, path_expr, "route", rel)
+        for path_expr in re.findall(r"@app\.route\s*\(\s*[\"']([^\"']+)[\"']\s*\)", text):
+            add("GET", path_expr, "route", rel)
+        for match in re.finditer(
+            r"add_resource\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([^)]+)\)",
+            text,
+        ):
+            handler = match.group(1)
+            paths = re.findall(r"['\"]([^'\"]+)['\"]", match.group(2))
+            verbs = verbs_by_class.get(handler) or {"GET"}
+            for path_expr in paths:
+                for verb in sorted(verbs):
+                    add(verb, path_expr, handler, rel)
+    return surfaces
+
+
+def _with_full_repo_flask_surfaces(
+    cached_records: dict[str, dict[str, Any]],
+    python_files: list[tuple[str, str]],
+) -> dict[str, dict[str, Any]]:
+    """Merge repo-wide Flask/Flask-RESTful surfaces into per-file records."""
+    surfaces = _extract_flask_api_surfaces(python_files)
+    if not surfaces:
+        return cached_records
+    by_file: dict[str, list[dict[str, Any]]] = {}
+    for item in surfaces:
+        by_file.setdefault(str(item.get("evidence_path") or ""), []).append(item)
+
+    overlayed: dict[str, dict[str, Any]] = {}
+    for path, record in cached_records.items():
+        extra = by_file.get(path)
+        if not extra:
+            overlayed[path] = record
+            continue
+        copied = dict(record)
+        existing = [
+            item
+            for item in record.get("api_surfaces", [])
+            if not (
+                item.get("runtime") == "python"
+                and isinstance(item.get("path"), str)
+                and "<" in str(item.get("path"))
+            )
+        ]
+        # Dedup by method+path
+        seen = {(str(i.get("method")), str(i.get("path"))) for i in existing}
+        merged = list(existing)
+        for item in extra:
+            key = (str(item.get("method")), str(item.get("path")))
+            if key not in seen:
+                seen.add(key)
+                merged.append(item)
+        copied["api_surfaces"] = merged
+        overlayed[path] = copied
+    # Orphan surfaces (evidence file missing from cache): attach to first path
+    missing_files = [p for p in by_file if p and p not in overlayed]
+    for path in missing_files:
+        overlayed[path] = {
+            "path": path,
+            "services": [],
+            "api_surfaces": by_file[path],
+            "data_models": [],
+            "frontend_callers": [],
+            "deployment": [],
+            "tests": [],
+        }
+    return overlayed
+
+
 def _record_has_fastapi_service(record: dict[str, Any]) -> bool:
     return any(item.get("kind") == "python_fastapi_app" for item in record.get("services", []))
 
@@ -597,6 +720,7 @@ class MultiRuntimeSourceScannerV3:
         deployment_assets: list[dict[str, Any]] = []
         tests: list[dict[str, Any]] = []
         inventory_records = _with_full_repo_fastapi_surfaces(cached_records, python_files)
+        inventory_records = _with_full_repo_flask_surfaces(inventory_records, python_files)
 
         for _path, rec in sorted(inventory_records.items()):
             _merge_lists(services, rec.get("services", []))
