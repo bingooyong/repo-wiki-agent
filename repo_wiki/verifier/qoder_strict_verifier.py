@@ -1742,40 +1742,36 @@ class QoderLikeVerifierService(VerifierService):
         )
 
     def _count_unresolved_conflicts(self, payload: dict[str, Any]) -> int:
-        summary = payload.get("summary", {}) if isinstance(payload, dict) else {}
+        summary = payload.get("summary", {})
+        if not isinstance(summary, dict):
+            summary = {}
+        # Summary counts mirror the item lists. Either can reveal a blocker if they disagree.
         count = 0
-        if isinstance(summary, dict):
-            for key in (
-                "deferred_count",
-                "flagged_count",
-                "unresolved_count",
-                "critical_unresolved_count",
-                "critical_conflict_count",
-            ):
-                count += int(summary.get(key, 0) or 0)
-        for key in (
-            "deferred_items",
-            "flagged_items",
-            "unresolved_items",
-            "critical_items",
-            "conflicts",
-        ):
-            value = payload.get(key) if isinstance(payload, dict) else None
+        for category in ("deferred", "flagged", "unresolved"):
+            rows = payload.get(f"{category}_items")
+            declared = int(summary.get(f"{category}_count", 0) or 0)
+            count += max(declared, len(rows) if isinstance(rows, list) else 0)
+        critical = 0
+        for key in ("critical_items", "conflicts"):
+            value = payload.get(key)
             if not isinstance(value, list):
                 continue
             for item in value:
                 if not isinstance(item, dict):
-                    count += 1
+                    critical += 1
                     continue
                 status = str(item.get("status") or item.get("state") or "").lower()
                 severity = str(item.get("severity") or item.get("level") or "").lower()
                 if (
-                    key in {"deferred_items", "flagged_items", "unresolved_items"}
-                    or status in {"unresolved", "deferred", "flagged", "open"}
+                    status in {"unresolved", "deferred", "flagged", "open"}
                     or severity == "critical"
                 ):
-                    count += 1
-        return count
+                    critical += 1
+        return count + max(
+            critical,
+            int(summary.get("critical_unresolved_count", 0) or 0),
+            int(summary.get("critical_conflict_count", 0) or 0),
+        )
 
     _API_METHOD_PATH_RE = re.compile(
         r"\b(GET|POST|PUT|PATCH|DELETE|OPTIONS|HEAD)\s+"

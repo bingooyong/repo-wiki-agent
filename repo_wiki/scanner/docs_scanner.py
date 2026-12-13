@@ -28,7 +28,7 @@ _DEFAULT_KNOWLEDGE_PLAN_PATH = Path(".repo-wiki/knowledge-plan.yaml")
 _DOC_SUFFIXES = {".md", ".markdown", ".rst", ".adoc", ".asciidoc", ".txt"}
 _CACHE_DIR = ".repo-wiki/cache"
 _CACHE_FILE = "docs_scanner_state.json"
-_CONFLICT_EXTRACTION_VERSION = "same-fact-key-v2"
+_CONFLICT_EXTRACTION_VERSION = "same-fact-key-v3"
 
 
 def _normalize_rel_path(value: str | Path) -> str:
@@ -491,19 +491,81 @@ def _without_fenced_code(text: str) -> str:
     return "".join(lines)
 
 
-def _extract_claims(text: str) -> tuple[set[str], set[str]]:
+# The publisher writes these paths relative to its output and manifest directories.
+_RELEASE_ARTIFACTS = frozenset(
+    {
+        "repowiki/zh/manifest.json",
+        "repowiki/knowledge/zh/_index.yaml",
+        "../knowledge/zh/_index.yaml",
+    }
+)
+_RELEASE_CONTEXT = re.compile(
+    r"(?:发布|稳定|输出)目录|\b(?:release|published|run|output)\b", re.IGNORECASE
+)
+_LIST_MARKER = re.compile(r"(?:[-+*]|\d+[.)])\s+")
+_PROPOSED_DOCS = re.compile(
+    r"(?:后续|计划|拟新增)(?:文档|专题|页面)(?:产出|规划|清单)|建议(?:优先|新增)(?:专题|页面)|"
+    r"\b(?:proposed|planned|future)\s+(?:docs|documentation|pages|topics)\b",
+    re.IGNORECASE,
+)
+_PLANNED_OUTPUT_TABLE = re.compile(
+    r"^\|\s*(?:文件路径|file path)\s*\|.*(?:生成方式|generation method)\s*\|",
+    re.IGNORECASE,
+)
+_DOC_EXAMPLE_OR_PROPOSAL = re.compile(
+    r"(?:(?:路径|\bpaths?)\s*[(（]\s*(?:如|例如|e\.g\.,?|for example,?)|"
+    r"(?:后续|建议|计划|拟)(?:补充|新增|创建|编写)(?:一页|一份)?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _inline_path_claims(text: str, *, planning: bool) -> set[str]:
+    """Only a proposed output itself is hypothetical. Its inputs still need to exist."""
+    paths: set[str] = set()
+    proposed_list = False
+    output_table = False
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            output_table = False
+            continue
+        if not _LIST_MARKER.match(line):
+            proposed_list = bool(
+                (line.startswith("#") or line.endswith((":", "："))) and _PROPOSED_DOCS.search(line)
+            )
+        if not line.startswith("|"):
+            output_table = False
+        elif planning and _PLANNED_OUTPUT_TABLE.match(line):
+            output_table = True
+        for match in re.finditer(r"`([^`]+)`", line):
+            path = match.group(1)
+            if not _is_file_reference(path):
+                continue
+            prefix = line[: match.start()]
+            if _normalize_rel_path(path) in _RELEASE_ARTIFACTS and _RELEASE_CONTEXT.search(
+                prefix[-64:]
+            ):
+                continue
+            if Path(path).suffix.lower() in _DOC_SUFFIXES and (
+                (proposed_list and _LIST_MARKER.fullmatch(prefix))
+                or (output_table and prefix.strip() == "|")
+                or _DOC_EXAMPLE_OR_PROPOSAL.search(prefix)
+            ):
+                continue
+            paths.add(path)
+    return paths
+
+
+def _extract_claims(text: str, *, planning: bool = False) -> tuple[set[str], set[str]]:
     service_like: set[str] = set()
-    path_like: set[str] = set()
     text = _EXTERNAL_URL.sub(" ", _without_fenced_code(text))
     for m in re.findall(r"`([^`]+)`", text):
-        if _is_file_reference(m):
-            path_like.add(m)
         for token in re.findall(r"[A-Za-z_][A-Za-z0-9_-]{2,}", m):
             service_like.add(token.lower())
     for token in re.findall(r"\b[A-Za-z_][A-Za-z0-9_-]{2,}\b", text):
         if token.lower().endswith(("service", "api", "model", "router")):
             service_like.add(token.lower())
-    return service_like, path_like
+    return service_like, _inline_path_claims(text, planning=planning)
 
 
 def _extract_markdown_link_targets(text: str) -> set[str]:
@@ -806,7 +868,7 @@ class DocumentationScanner:
                 authority_base = 0.1
                 authority_score_overridden = True
             else:
-                _claim_names, claim_paths = _extract_claims(text)
+                _claim_names, claim_paths = _extract_claims(text, planning=doc_type == "planning")
                 claim_paths.update(_extract_markdown_link_targets(text))
                 claim_paths = {
                     path for path in claim_paths if not _is_runtime_artifact_reference(path)

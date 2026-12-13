@@ -6,19 +6,24 @@ Uses page topic, module, symbol, API, data model, and file proximity signals.
 
 from __future__ import annotations
 
+import ast
 import hashlib
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from repo_wiki.orchestration.runtime_store import EvidenceSpanRecord, SQLiteRuntimeStore
+from repo_wiki.planner.rule_first import DATABASE_PAGE_ROOTS
 from repo_wiki.planner.schema import (
     INVENTORY_SERVICE_API_PAGE_ID,
     WikiPagePlan,
     WikiPlanManifest,
     WikiTaxonomyCategory,
 )
+from repo_wiki.scanner.artifacts import is_product_fact_path, is_product_wiki_module
 from repo_wiki.scanner.docs_scanner import is_product_citation_source
+from repo_wiki.scanner.source_spans import SourceSpan
 
 # Minimum candidate spans per page when evidence exists
 MIN_CANDIDATES_PER_PAGE = 5
@@ -351,6 +356,94 @@ def score_evidence_for_page(
     return score, signals
 
 
+def _executes_schema_sql(scope: ast.AST, *, migration: bool) -> bool:
+    """Match executed SQL literals, not parser patterns, comments or example strings."""
+    statements = [
+        node.args[0].value
+        for node in ast.walk(scope)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"execute", "executescript"}
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ]
+    if any(re.match(r"\s*ALTER\s+TABLE\s+", sql, re.I) for sql in statements):
+        return True
+    creates_table = any(re.match(r"\s*CREATE\s+TABLE\s+", sql, re.I) for sql in statements)
+    tracks_versions = any(
+        re.match(r"\s*INSERT\s+INTO\s+schema_migrations\b", sql, re.I) for sql in statements
+    )
+    return creates_table and (not migration or tracks_versions)
+
+
+def _embedded_schema_span(
+    span: EvidenceSpanRecord, *, migration: bool
+) -> EvidenceSpanRecord | None:
+    """Keep the implementing method visible even when the scanned class is very long."""
+    text = span.span_text or ""
+    if span.language != "python" or not re.search(r"\b(?:CREATE|ALTER)\s+TABLE\b", text, re.I):
+        return None
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.end_lineno:
+            continue
+        if not _executes_schema_sql(node, migration=migration):
+            continue
+        source = SourceSpan(
+            file=span.file_path,
+            symbol=node.name,
+            line_start=span.line_start + node.lineno - 1,
+            line_end=span.line_start + node.end_lineno - 1,
+            language=span.language,
+        )
+        if source.is_valid() and source.line_end <= span.line_end:
+            return replace(
+                span,
+                digest=source.digest,
+                symbol=source.symbol,
+                line_start=source.line_start,
+                line_end=source.line_end,
+                span_text="\n".join(text.splitlines()[node.lineno - 1 : node.end_lineno]),
+            )
+    return None
+
+
+def _database_spans(
+    page: WikiPagePlan, spans: list[EvidenceSpanRecord]
+) -> list[EvidenceSpanRecord]:
+    """Prefer conventional database directories, then bind only proven embedded DDL."""
+    roots = DATABASE_PAGE_ROOTS.get(page.page_id)
+    sr = page.source_requirements
+    if not roots or sr.modules or tuple(sr.files[: len(roots)]) != roots:
+        return spans
+    product = [
+        span
+        for span in spans
+        if is_product_fact_path(span.file_path)
+        and is_product_wiki_module(span.file_path)
+        and is_product_citation_source(span.file_path, span.span_text or "")
+    ]
+    directories = list(roots)
+    conventional = [s for s in product if _within_evidence_roots(s.file_path, directories)]
+    if conventional:
+        return conventional
+    migration = page.page_id == "database-migration-strategy"
+    embedded = [
+        evidence
+        for span in product
+        if not span.file_path.startswith(("scripts/", "tools/"))
+        and (evidence := _embedded_schema_span(span, migration=migration)) is not None
+    ]
+    # Persist exact paths for the same ownership checks in ranking and strict verification.
+    if tuple(sr.files) == roots:
+        sr.files.extend(sorted({s.file_path for s in embedded}))
+    return embedded
+
+
 def rank_evidence_for_page(
     page: WikiPagePlan,
     available_spans: list[EvidenceSpanRecord],
@@ -361,6 +454,9 @@ def rank_evidence_for_page(
     """
     doc_type = _category_to_doc_type(page.category)
     candidates: list[tuple[float, int, EvidenceSpanRecord, list[str]]] = []
+
+    if page.category == WikiTaxonomyCategory.DATA_MODELS:
+        available_spans = _database_spans(page, available_spans)
 
     for idx, span in enumerate(available_spans):
         file_path = str(getattr(span, "file_path", "") or "")
