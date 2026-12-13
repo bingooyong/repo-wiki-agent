@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 
-
 def tool_source_root() -> Path:
     """Root of the checkout/installation that provides the running repo_wiki package."""
     return Path(__file__).resolve().parents[2]
@@ -58,6 +57,7 @@ def is_protected_self_checkout_file(path: Path) -> bool:
     if not resolved.exists():
         return False
     return rel in _tracked_files(root)
+
 
 def ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)

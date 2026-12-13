@@ -167,7 +167,7 @@ class MinimaxProvider(LLMProvider):
         if not base:
             # Default client base is the OpenAI-compatible MiniMax host.
             return True
-        return base.endswith("/v1") or base.endswith("/v1/");
+        return base.endswith("/v1") or base.endswith("/v1/")
 
     async def _chat_openai_compatible(self, request: ChatRequest) -> ChatResponse:
         """Send a request to MiniMax's OpenAI-compatible Chat Completions API."""

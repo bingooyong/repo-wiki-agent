@@ -216,7 +216,9 @@ class TestSelfRepoAndEggInfoHygiene:
             "data-models.yaml",
             "task-catalog.yaml",
         ):
-            (tmp_path / "ai" / "source-of-truth" / name).write_text("modules: []\n", encoding="utf-8")
+            (tmp_path / "ai" / "source-of-truth" / name).write_text(
+                "modules: []\n", encoding="utf-8"
+            )
 
         original = "# Existing AGENTS\n\nDo not clobber.\n"
         agents = tmp_path / "AGENTS.md"
@@ -236,7 +238,6 @@ class TestMinimaxOpenAICompatibleRouting:
     async def test_minimax_m3_default_base_url_posts_chat_completions(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import httpx
         from repo_wiki.llm.minimax import MinimaxProvider
 
         _clear_llm_env(monkeypatch)
@@ -254,7 +255,10 @@ class TestMinimaxOpenAICompatibleRouting:
                 return {
                     "choices": [
                         {
-                            "message": {"content": "# Hello\n\nReal wiki prose.", "role": "assistant"},
+                            "message": {
+                                "content": "# Hello\n\nReal wiki prose.",
+                                "role": "assistant",
+                            },
                             "finish_reason": "stop",
                         }
                     ],
