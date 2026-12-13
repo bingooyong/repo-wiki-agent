@@ -9,6 +9,56 @@ from pathlib import Path
 from typing import Any
 
 
+
+def tool_source_root() -> Path:
+    """Root of the checkout/installation that provides the running repo_wiki package."""
+    return Path(__file__).resolve().parents[2]
+
+
+_TRACKED_CACHE: dict[Path, frozenset[str]] = {}
+
+
+def _tracked_files(root: Path) -> frozenset[str]:
+    cached = _TRACKED_CACHE.get(root)
+    if cached is not None:
+        return cached
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z"],
+            capture_output=True,
+            check=False,
+        )
+        tracked = (
+            frozenset(p for p in proc.stdout.decode("utf-8", "replace").split("\0") if p)
+            if proc.returncode == 0
+            else frozenset()
+        )
+    except OSError:
+        tracked = frozenset()
+    _TRACKED_CACHE[root] = tracked
+    return tracked
+
+
+def is_protected_self_checkout_file(path: Path) -> bool:
+    """True when writing path would rewrite a tracked file of the tool's own checkout.
+
+    Running init/index/generate with the tool's own source tree as the target must
+    not modify that tree's tracked files (docs, source-of-truth, AGENTS.md, ...).
+    Normal target repositories are never affected: their root differs from the
+    tool source root, so generated docs are written as before.
+    """
+    root = tool_source_root()
+    try:
+        resolved = Path(path).resolve()
+        rel = resolved.relative_to(root).as_posix()
+    except (OSError, ValueError):
+        return False
+    if not resolved.exists():
+        return False
+    return rel in _tracked_files(root)
+
 def ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
@@ -20,6 +70,8 @@ def read_text(path: Path, default: str = "") -> str:
 
 
 def write_text(path: Path, content: str) -> None:
+    if is_protected_self_checkout_file(path):
+        return
     ensure_dir(path.parent)
     path.write_text(content, encoding="utf-8")
 
@@ -34,6 +86,8 @@ def read_json(path: Path, default: Any) -> Any:
 
 
 def write_json(path: Path, payload: Any) -> None:
+    if is_protected_self_checkout_file(path):
+        return
     ensure_dir(path.parent)
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8"
