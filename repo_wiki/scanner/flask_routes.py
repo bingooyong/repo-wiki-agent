@@ -17,6 +17,7 @@ class FlaskEndpoint:
     handler: str
     file_path: str
     lineno: int
+    end_lineno: int
 
 
 def _reference(node: ast.AST) -> str:
@@ -143,7 +144,7 @@ def extract_flask_endpoints(files: Sequence[tuple[str, str]]) -> list[FlaskEndpo
                 continue
             for method in sorted(verbs):
                 endpoints[(method, route, path)] = FlaskEndpoint(
-                    method, route, handler, path, call.lineno
+                    method, route, handler, path, call.lineno, call.end_lineno or call.lineno
                 )
 
     for path, tree in trees.items():

@@ -276,3 +276,16 @@ print(json.dumps(sorted((r["method"], r["path"]) for r in routes)))
         for method in ("GET", "POST", "PUT")
         for path in ("/users", "/users/<string:last_name>/<string:first_name>")
     )
+
+
+def test_split_resource_citations_preserve_the_multiline_registration(tmp_path: Path) -> None:
+    _write(tmp_path, SPLIT_FILES)
+    config = RepoWikiConfig.model_validate({"project": {"root": str(tmp_path)}})
+    endpoints = RepositoryScanner(config).scan().endpoints
+    assert len(endpoints) == 6
+    for endpoint in endpoints:
+        lines = (tmp_path / endpoint.file_path).read_text().splitlines()
+        assert 1 <= endpoint.line_number <= endpoint.line_end <= len(lines)
+        assert "add_resource(" in lines[endpoint.line_number - 1]
+        assert lines[endpoint.line_end - 1].strip() == ")"
+        assert endpoint.path in "\n".join(lines[endpoint.line_number - 1 : endpoint.line_end])

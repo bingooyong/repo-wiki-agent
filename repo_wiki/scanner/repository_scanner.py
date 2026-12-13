@@ -725,6 +725,7 @@ class RepositoryScanner:
                     handler=flask_endpoint.handler,
                     file_path=flask_endpoint.file_path,
                     line_number=flask_endpoint.lineno,
+                    line_end=flask_endpoint.end_lineno,
                 )
             )
 
@@ -1166,12 +1167,13 @@ class RepositoryScanner:
             # Set common error codes
             endpoint.error_codes = [400, 401, 403, 404, 500]
 
-            # Extract line number for handler citation
-            line_number = self._find_handler_line(
-                endpoint, file_contents.get(endpoint.file_path, "")
-            )
-            endpoint.line_number = line_number
-            endpoint.line_end = line_number + 10  # Approximate span
+            # Keep parser locations, including registrations whose handler lives in another file.
+            if not endpoint.line_number:
+                endpoint.line_number = self._find_handler_line(
+                    endpoint, file_contents.get(endpoint.file_path, "")
+                )
+            if not endpoint.line_end:
+                endpoint.line_end = endpoint.line_number
 
     def _is_webhook_path(self, path: str) -> bool:
         """Check if path looks like a webhook."""

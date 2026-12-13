@@ -33,3 +33,7 @@
 - `python -m pytest -o addopts= -q --tb=short tests` 在基线更新后通过 2655 项，跳过 1 项。补充截断定义回归和递增 composer 缓存版本后，摘要、质量、增量和缓存四个测试文件共 83 项通过。`ruff check .`、`ruff format --check .`、`mypy repo_wiki --ignore-missing-imports` 通过。裸 mypy 在本机缺少可选 xxhash、sentence_transformers 模块。
 - 扩展 `npm test`、TypeScript 类型检查及 282 项相关 Python 测试通过。G11 仍需真实 READY 发布。第 9 项 `agent_loop` 按范围标为 N/A。
 - MiniMax-M2.7 的匹配适配器预检返回 HTTP 401 / `LLM_AUTH_INVALID`。线上 MiniMax 样例复验和产品发布仍待执行。
+
+### Flask 注册范围
+
+隔离检出复现了 `index` 将跨文件 Resource 的注册位置覆盖为 0–10 的问题。修复后，`test_morning_acceptance_regressions_20261213.py` 的路由样例中，GET、POST、PUT 均指向 `src/routes/user.py` 第 6–8 行。`test_split_resource_citations_preserve_the_multiline_registration` 先失败后通过，相关 45 项测试通过。
