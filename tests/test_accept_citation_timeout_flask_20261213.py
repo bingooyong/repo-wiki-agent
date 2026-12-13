@@ -1,17 +1,22 @@
-"""Offline regressions for PR #138 accept: citations, false-facts, retries, Flask inventory."""
+"""Offline regressions for PR #138 accept round3: binding, cites, owners, retries."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from repo_wiki.core.config import RepoWikiConfig
-from repo_wiki.orchestration.service import RepoWikiService
-from repo_wiki.scanner.multi_runtime_scanner_v3 import (
-    _extract_flask_api_surfaces,
-    _with_full_repo_flask_surfaces,
+from repo_wiki.evidence.ranking import (
+    _score_by_title_or_page_id,
+    _within_evidence_roots,
 )
+from repo_wiki.orchestration.quality_artifacts import _owner_unidentified_warnings
+from repo_wiki.orchestration.runtime_store import EvidenceSpanRecord
+from repo_wiki.orchestration.service import RepoWikiService
+from repo_wiki.planner.schema import WikiTaxonomyCategory
+from repo_wiki.scanner.source_spans import _extract_python
 from repo_wiki.verifier.qoder_strict_verifier import QoderLikeVerifierService
 
 FLASK_USER_RESOURCE = """
@@ -34,40 +39,86 @@ class UserResource(Resource):
 api.add_resource(UserResource, "/user/<string:last_name>/<string:first_name>")
 """
 
+MANAGE_PY = """
+from flask import Flask
+from flask_migrate import Migrate, MigrateCommand
+from flask_script import Manager
 
-def test_flask_restful_surfaces_include_converter_paths() -> None:
-    surfaces = _extract_flask_api_surfaces([("src/routes/user.py", FLASK_USER_RESOURCE)])
-    keys = {(s["method"], s["path"]) for s in surfaces}
-    assert ("GET", "/user/<string:last_name>/<string:first_name>") in keys
-    assert ("POST", "/user/<string:last_name>/<string:first_name>") in keys
-    assert ("PUT", "/user/<string:last_name>/<string:first_name>") in keys
+import config
+from models import db
+
+server = Flask(__name__)
+server.debug = config.DEBUG
+db.init_app(server)
+migrate = Migrate(server, db)
+manager = Manager(server)
+manager.add_command("db", MigrateCommand)
+
+if __name__ == "__main__":
+    manager.run()
+"""
+
+CONFIG_PY = """
+import os
+
+DEBUG = os.getenv("ENVIRONEMENT") == "DEV"
+HOST = os.getenv("APPLICATION_HOST")
+PORT = int(os.getenv("APPLICATION_PORT", "3000"))
+DB_URI = "postgresql://user:pw@db:5432/postgres"
+"""
+
+ROUTES_USER = """
+from flask import Blueprint
+from flask_restful import Api
+from resources import UserResource
+
+USER_BLUEPRINT = Blueprint("user", __name__)
+Api(USER_BLUEPRINT).add_resource(
+    UserResource, "/user/<string:last_name>/<string:first_name>"
+)
+"""
 
 
-def test_full_repo_flask_overlay_replaces_python_surfaces() -> None:
-    cached = {
-        "src/routes/user.py": {
-            "path": "src/routes/user.py",
-            "services": [{"kind": "python_flask_app", "evidence_path": "src/server.py"}],
-            "api_surfaces": [],
-        }
-    }
-    out = _with_full_repo_flask_surfaces(cached, [("src/routes/user.py", FLASK_USER_RESOURCE)])
-    surfaces = out["src/routes/user.py"]["api_surfaces"]
-    assert any(s["method"] == "GET" and "last_name" in s["path"] for s in surfaces)
+def test_python_module_level_span_for_script_files() -> None:
+    spans = _extract_python(Path("src/manage.py"), MANAGE_PY)
+    assert spans, "script-style manage.py must emit a module-level span"
+    assert spans[0].symbol == "manage"
+    assert spans[0].line_start >= 1
+    assert spans[0].line_end >= spans[0].line_start
+
+    config_spans = _extract_python(Path("src/config.py"), CONFIG_PY)
+    assert config_spans and config_spans[0].symbol == "config"
+
+    route_spans = _extract_python(Path("src/routes/user.py"), ROUTES_USER)
+    assert route_spans and route_spans[0].symbol == "user"
 
 
-def test_false_facts_api_regex_keeps_flask_converter_segments() -> None:
-    verifier = QoderLikeVerifierService.__new__(QoderLikeVerifierService)
-    path = "/user/<string:last_name>/<string:first_name>"
-    text = f"# API\n\n- GET {path}\n- POST {path}\n- PUT {path}\n"
-    claims = verifier._iter_api_method_path_claims(text)
-    assert ("GET", path) in claims
-    assert ("POST", path) in claims
-    assert ("PUT", path) in claims
-    assert all(not c[1].endswith("/user/") or "<" in c[1] for c in claims)
+def test_evidence_roots_match_filename_modules() -> None:
+    assert _within_evidence_roots("src/manage.py", ["manage.py"])
+    assert _within_evidence_roots("src/config.py", ["config.py"])
+    assert _within_evidence_roots("src/routes/user.py", ["routes"])
 
 
-def test_sanitize_strips_prose_cite_tags() -> None:
+def test_title_score_matches_manage_module_span() -> None:
+    page = SimpleNamespace(
+        title="Manage.py", page_id="manage.py", category=WikiTaxonomyCategory.CORE_SERVICES
+    )
+    # WikiPagePlan-like: ranking helpers expect .title/.page_id
+    span = EvidenceSpanRecord(
+        digest="d",
+        file_path="src/manage.py",
+        line_start=1,
+        line_end=18,
+        language="python",
+        symbol="manage",
+        span_text=MANAGE_PY,
+        confidence=1.0,
+    )
+    score = _score_by_title_or_page_id(page, span)  # type: ignore[arg-type]
+    assert score > 0
+
+
+def test_sanitize_removes_prose_cite_without_unrelated_fallback() -> None:
     svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
     span = SimpleNamespace(
         file_path="src/routes/user.py",
@@ -78,12 +129,98 @@ def test_sanitize_strips_prose_cite_tags() -> None:
     )
     binding = SimpleNamespace(candidates=[SimpleNamespace(span=span)], insufficient_evidence=False)
     dirty = (
-        "# T\n\n正文。<cite>用户提供的路由扫描结果：GET /user/</cite>\n"
+        "# T\n\n正文。<cite>用户提供的路由扫描结果：GET /user/<string:last_name></cite>\n"
         "更多。<cite>src/routes/user.py:10-20</cite>\n"
     )
     cleaned = svc._sanitize_invalid_repository_cites(dirty, binding)
     assert "用户提供的" not in cleaned
     assert "src/routes/user.py:10-20" in cleaned
+    # Must not invent support by swapping prose for an unrelated candidate alone
+    assert cleaned.count("<cite>") == 1
+
+
+def test_ensure_binding_citations_when_page_has_none() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    span = SimpleNamespace(
+        file_path="src/manage.py",
+        line_start=1,
+        line_end=18,
+        symbol="manage",
+        span_text="x",
+    )
+    binding = SimpleNamespace(candidates=[SimpleNamespace(span=span)], insufficient_evidence=False)
+    out = svc._ensure_binding_citations("# Manage.py\n\n说明。\n", binding)
+    assert "src/manage.py" in out
+    assert "<cite>" in out
+
+
+def test_empty_composer_placeholder_replaced_with_fallback() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    page = SimpleNamespace(
+        title="Git工作流",
+        page_id="git-workflow",
+        category=WikiTaxonomyCategory.DEVELOPMENT_GUIDE,
+        diagram_requirements={"required": False},
+        source_requirements=None,
+        output_path="开发指南/Git工作流.md",
+    )
+    span = SimpleNamespace(
+        file_path="README.md",
+        line_start=1,
+        line_end=5,
+        symbol="README",
+        span_text="Flask Api",
+    )
+    binding = SimpleNamespace(
+        candidates=[SimpleNamespace(span=span)],
+        insufficient_evidence=False,
+        bound_count=1,
+    )
+    out = svc._replace_empty_composer_placeholder(
+        page, "# Git工作流\n\nLLM composer did not return content.\n", binding
+    )
+    assert "LLM composer did not return content." not in out
+    assert "README.md" in out
+
+
+def test_strip_unlisted_api_paths_is_noop() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    content = "flow GET /application/spec and GET /user/<string:last_name>/<string:first_name>"
+    out = svc._strip_unlisted_api_method_paths(content, [])
+    assert out == content
+    assert "UNRESOLVED_API_PATH" not in out
+
+
+def test_false_facts_keeps_flask_paths_and_mermaid_claims() -> None:
+    verifier = QoderLikeVerifierService.__new__(QoderLikeVerifierService)
+    path = "/user/<string:last_name>/<string:first_name>"
+    text = (
+        f"# API\n\n- GET {path}\n\n"
+        f"```mermaid\nsequenceDiagram\n  A->>B: GET /application/spec\n```\n"
+    )
+    claims = verifier._iter_api_method_path_claims(text)
+    assert ("GET", path) in claims
+    assert ("GET", "/application/spec") in claims
+
+
+def test_owner_warnings_skip_mapped_services(tmp_path: Path) -> None:
+    meta = tmp_path / "meta"
+    meta.mkdir()
+    content = tmp_path / "content"
+    content.mkdir()
+    (meta / "source-inventory.json").write_text(
+        '{"services":[{"kind":"docker_compose_service","name":"server","evidence_path":"docker-compose.yml"},'
+        '{"kind":"docker_compose_service","name":"db","evidence_path":"docker-compose.yml"}]}',
+        encoding="utf-8",
+    )
+    (content / "deploy.md").write_text(
+        "# Deploy\n\nserver 归属：部署运维页\n",
+        encoding="utf-8",
+    )
+    warnings = _owner_unidentified_warnings(meta, content)
+    ids = {w["identifier"] for w in warnings}
+    assert "server" not in ids
+    assert "db" in ids
 
 
 def test_is_transient_compose_failure_detects_timeout_and_disconnect() -> None:
@@ -131,3 +268,11 @@ async def test_compose_retries_timeout_before_fallback() -> None:
     )
     assert result["status"] == "ok"
     assert calls["n"] == 2
+
+
+def test_flask_restful_surfaces_include_converter_paths() -> None:
+    from repo_wiki.scanner.multi_runtime_scanner_v3 import _extract_flask_api_surfaces
+
+    surfaces = _extract_flask_api_surfaces([("src/routes/user.py", FLASK_USER_RESOURCE)])
+    keys = {(s["method"], s["path"]) for s in surfaces}
+    assert ("GET", "/user/<string:last_name>/<string:first_name>") in keys

@@ -1786,17 +1786,41 @@ class QoderLikeVerifierService(VerifierService):
     def _iter_api_method_path_claims(self, text: str) -> list[tuple[str, str]]:
         """Extract METHOD /path claims, including Flask <converter:name> segments.
 
-        Claims inside fenced code blocks are ignored: those are source/test
-        excerpts, not documentation assertions against the inventory.
+        Non-mermaid fenced examples are ignored. Mermaid diagram bodies are kept
+        because they often document API flows as reader-facing claims.
         """
-        from repo_wiki.evidence.citation_metrics import _outside_fences
+        import re
 
-        prose = chr(10).join(_outside_fences(text.splitlines()))
+        from repo_wiki.evidence.citation_metrics import _markdown_structure
+
+        masked, _diagram_ends = _markdown_structure(text.splitlines())
+        lines = text.splitlines()
+        restored: list[str] = []
+        fence = ""
+        mermaid = False
+        tick = chr(96)
+        for index, line in enumerate(lines):
+            stripped = line.lstrip()
+            if fence:
+                closing = stripped.rstrip()
+                if closing.startswith(fence) and not closing.strip(fence[0]):
+                    fence = ""
+                    mermaid = False
+                    restored.append("")
+                    continue
+                restored.append(line if mermaid else "")
+                continue
+            marker = re.match(r"^(" + tick + r"{3,}|~{3,})", stripped)
+            if marker:
+                fence = marker.group(1)
+                mermaid = stripped[len(fence) :].strip().casefold() == "mermaid"
+                restored.append(line if mermaid else "")
+            else:
+                restored.append(masked[index] if index < len(masked) else line)
+        prose = chr(10).join(restored)
         claims: list[tuple[str, str]] = []
         for method, api_path in self._API_METHOD_PATH_RE.findall(prose):
             cleaned = api_path.rstrip(":.,;")
-            if cleaned.upper().startswith("/UNRESOLVED"):
-                continue
             claims.append((method.upper(), cleaned))
         return claims
 
@@ -1840,7 +1864,7 @@ class QoderLikeVerifierService(VerifierService):
         for page in content_dir.rglob("*.md"):
             text = page.read_text(encoding="utf-8", errors="ignore")
             rel = page.relative_to(content_dir).as_posix()
-            if inventories["apis"]:
+            if inventories["apis"] or inventories["validated_source"]:
                 for method, api_path in self._iter_api_method_path_claims(text):
                     endpoint = (method, api_path)
                     if (
@@ -1854,11 +1878,11 @@ class QoderLikeVerifierService(VerifierService):
                                 "claim": f"{method} {api_path}",
                             }
                         )
-            if inventories["services"]:
+            if inventories["services"] or inventories["validated_source"]:
                 for service in self._extract_structured_name_claims(text, "service"):
                     if service not in inventories["services"]:
                         offenders.append({"page": rel, "claim_type": "service", "claim": service})
-            if inventories["models"]:
+            if inventories["models"] or inventories["validated_source"]:
                 models_ci = {m.casefold(): m for m in inventories["models"]}
                 for model in self._extract_structured_name_claims(text, "model"):
                     if model not in inventories["models"] and model.casefold() not in models_ci:

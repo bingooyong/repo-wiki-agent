@@ -272,6 +272,25 @@ def _score_by_category_relevance(page: WikiPagePlan, span: EvidenceSpanRecord) -
     return 0.0
 
 
+def _score_by_title_or_page_id(page: WikiPagePlan, span: EvidenceSpanRecord) -> float:
+    """Score when page title/page_id matches the evidence file stem or symbol."""
+    if not span.file_path and not span.symbol:
+        return 0.0
+    title = _normalize_for_matching(str(page.title or ""))
+    page_id = _normalize_for_matching(str(page.page_id or ""))
+    file_stem = _normalize_for_matching(Path(span.file_path or "").stem)
+    symbol = _normalize_for_matching(str(span.symbol or ""))
+    best = 0.0
+    for left in (title, page_id):
+        if not left:
+            continue
+        if file_stem and (left == file_stem or left in file_stem or file_stem in left):
+            best = max(best, WEIGHT_FILE_PROXIMITY)
+        if symbol and (left == symbol or left in symbol or symbol in left):
+            best = max(best, WEIGHT_MODULE * 0.8)
+    return best
+
+
 def score_evidence_for_page(
     page: WikiPagePlan, span: EvidenceSpanRecord
 ) -> tuple[float, list[str]]:
@@ -322,6 +341,12 @@ def score_evidence_for_page(
     if cat_score > 0:
         score += cat_score
         signals.append("category_relevance")
+
+    # Title / page_id vs file stem (covers Manage.py -> src/manage.py module spans)
+    title_score = _score_by_title_or_page_id(page, span)
+    if title_score > 0:
+        score += title_score
+        signals.append("title_file_match")
 
     return score, signals
 
@@ -406,16 +431,24 @@ def _evidence_roots_for_non_service_page(page: WikiPagePlan) -> list[str]:
 def _within_evidence_roots(file_path: str, roots: list[str]) -> bool:
     """Whether a candidate file lies inside one of the page's evidence roots."""
     path = Path(file_path)
+    posix = path.as_posix()
     for root in roots:
         scope = Path(root)
-        if scope.parts and (path == scope or (not scope.suffix and path.is_relative_to(scope))):
+        root_posix = scope.as_posix().strip("/")
+        if not root_posix:
+            continue
+        # Exact path or basename/suffix file match (manage.py -> src/manage.py).
+        if path == scope or path.name == scope.name or posix.endswith("/" + root_posix):
             return True
-        if (
-            len(scope.parts) == 1
-            and not scope.suffix
-            and (
-                root in path.parts[:-1]
-                or (root.endswith("-service") and root.removesuffix("-service") in path.parts[:-1])
+        if scope.suffix:
+            continue
+        if path.is_relative_to(scope):
+            return True
+        if len(scope.parts) == 1 and (
+            root_posix in path.parts[:-1]
+            or (
+                root_posix.endswith("-service")
+                and root_posix.removesuffix("-service") in path.parts[:-1]
             )
         ):
             return True

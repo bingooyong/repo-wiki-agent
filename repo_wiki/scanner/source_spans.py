@@ -95,6 +95,35 @@ class SourceSpanExtractor:
 # ---------------------------------------------------------------------------
 
 
+def _module_level_span(file_path: Path, content: str, language: str) -> SourceSpan | None:
+    """Emit one module-level span when a file has no class/def-style symbols.
+
+    Script-style modules (assignments, imports, blueprint wiring) otherwise produce
+    zero evidence and pages like Manage.py / Config.py bind nothing.
+    """
+    lines = content.splitlines()
+    if not any(line.strip() for line in lines):
+        return None
+    non_empty = [
+        i for i, line in enumerate(lines, 1) if line.strip() and not line.strip().startswith("#")
+    ]
+    if not non_empty and language in {"python", "typescript"}:
+        non_empty = [i for i, line in enumerate(lines, 1) if line.strip()]
+    if not non_empty:
+        return None
+    start = non_empty[0]
+    end = non_empty[-1]
+    stem = file_path.stem or file_path.name
+    return SourceSpan(
+        file=file_path.as_posix(),
+        symbol=stem,
+        line_start=start,
+        line_end=end,
+        language=language,
+        summary=f"{language} module '{stem}'",
+    )
+
+
 def _extract_python(file_path: Path, content: str) -> list[SourceSpan]:
     """Extract spans from Python source."""
     spans: list[SourceSpan] = []
@@ -134,6 +163,10 @@ def _extract_python(file_path: Path, content: str) -> list[SourceSpan]:
             )
         )
 
+    if not spans:
+        module_span = _module_level_span(file_path, content, "python")
+        if module_span is not None:
+            spans.append(module_span)
     return spans
 
 

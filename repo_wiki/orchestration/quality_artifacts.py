@@ -302,13 +302,17 @@ def _safe_relative_path(value: str, *, markdown_only: bool = False) -> bool:
     return not markdown_only or path.suffix.lower() == ".md"
 
 
-def _owner_unidentified_warnings(meta_dir: Path) -> list[dict[str, str]]:
-    """Emit UNIDENTIFIED_OWNER warnings for inventory services lacking page owners.
+def _owner_unidentified_warnings(
+    meta_dir: Path, content_dir: Path | None = None
+) -> list[dict[str, str]]:
+    """Emit UNIDENTIFIED_OWNER only for services that truly lack an owner page.
 
-    Verifier treats these structured warnings as covering owner-inventory gaps
-    without lowering the coverage threshold.
+    Do not blanket-warn every named service: if a page already maps the identifier
+    with owner language, the reader can find the owner page and no warning is needed.
     """
     import json
+
+    from repo_wiki.verifier.ownership_coverage import page_has_owner_or_warning
 
     warnings: list[dict[str, str]] = []
     inv_path = meta_dir / "source-inventory.json"
@@ -321,6 +325,13 @@ def _owner_unidentified_warnings(meta_dir: Path) -> list[dict[str, str]]:
     services = data.get("services") if isinstance(data, dict) else None
     if not isinstance(services, list):
         return warnings
+
+    pages: list[str] = []
+    if content_dir is not None and content_dir.exists():
+        pages = [
+            page.read_text(encoding="utf-8", errors="ignore") for page in content_dir.rglob("*.md")
+        ]
+
     seen: set[str] = set()
     for item in services:
         if not isinstance(item, dict):
@@ -329,11 +340,14 @@ def _owner_unidentified_warnings(meta_dir: Path) -> list[dict[str, str]]:
         if not isinstance(name, str) or not name.strip() or name in seen:
             continue
         seen.add(name)
+        identifier = name.strip()
+        if pages and any(page_has_owner_or_warning(page, identifier)[0] for page in pages):
+            continue
         warnings.append(
             {
                 "code": "UNIDENTIFIED_OWNER",
                 "kind": "service",
-                "identifier": name.strip(),
+                "identifier": identifier,
             }
         )
     return warnings
@@ -378,7 +392,7 @@ def write_generation_quality_artifacts(
     quality_report = dict(quality_report)
     quality_report["warnings"] = list(
         quality_report.get("warnings") or []
-    ) + _owner_unidentified_warnings(meta_dir)
+    ) + _owner_unidentified_warnings(meta_dir, content_dir)
     return {
         "page_registry": str(_json_write(meta_dir / "page-registry.json", page_registry)),
         "evidence_index": str(_json_write(meta_dir / "evidence-index.json", evidence_index)),

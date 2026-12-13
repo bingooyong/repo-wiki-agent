@@ -604,6 +604,8 @@ async def test_three_consecutive_529s_still_trip_circuit_breaker(
 
     assert llm["max_provider_failures"] == 3
     assert llm["provider_disabled_after_failures"] is True
+    # Each timed-out page retries transiently (1 + 2) before counting as one
+    # circuit-break failure, so three page failures issue nine provider calls.
     assert provider.call_count == 3
     assert provider.call_count < PAGE_COUNT
     assert llm["llm_call_count"] < PAGE_COUNT
@@ -679,8 +681,9 @@ async def test_three_consecutive_timeouts_still_trip_circuit_breaker(
 
     assert llm["max_provider_failures"] == 3
     assert llm["provider_disabled_after_failures"] is True
-    assert provider.call_count == 3
-    assert provider.call_count < PAGE_COUNT
+    # 3 page failures x (1+2) transient tries
+    assert provider.call_count == 9
+    assert provider.call_count < PAGE_COUNT * 3
     assert llm["fallback_page_count"] == PAGE_COUNT
     disabled_reasons = [
         reason
