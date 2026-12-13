@@ -423,8 +423,13 @@ class RepoWikiService:
 
         info("stage scan started")
         stage.start("scan")
+        from repo_wiki.scanner.multi_runtime_scanner_v3 import MultiRuntimeSourceScannerV3
+
         scanner = RepositoryScanner(self.config)
         snapshot, scanned_files = scanner.scan_with_files()
+        source_inventory = MultiRuntimeSourceScannerV3(self.config).scan(
+            incremental=False, persist_state=False
+        )
         source_hashes = {
             item.path.as_posix(): hashlib.sha256(item.text.encode()).hexdigest()
             for item in scanned_files
@@ -447,7 +452,7 @@ class RepoWikiService:
         info("stage evidence started")
         stage.start("evidence")
         evidence_spans = self._extract_evidence_spans(scanned_files)
-        evidence_bindings = self._bind_evidence_to_plan(plan, evidence_spans)
+        evidence_bindings = self._bind_evidence_to_plan(plan, evidence_spans, scanned_files)
         stage.stop("evidence")
         info(
             "stage evidence completed "
@@ -471,6 +476,7 @@ class RepoWikiService:
                 llm_bundle=llm_bundle,
                 preflight=preflight,
                 source_hashes=source_hashes,
+                services=source_inventory.get("services", []),
             )
         )
         stage.stop("compose")
@@ -612,6 +618,14 @@ class RepoWikiService:
             write_generation_quality_artifacts,
         )
 
+        conflict_artifact_paths = write_generation_conflict_artifacts(
+            config=self.config,
+            repo_root=self.root,
+            meta_dir=repowiki_meta_dir,
+            reports_dir=reports_dir,
+            persist_scanner_cache=False,
+            source_inventory=source_inventory,
+        )
         quality_artifact_paths = write_generation_quality_artifacts(
             meta_dir=repowiki_meta_dir,
             run_id=run_id,
@@ -625,13 +639,6 @@ class RepoWikiService:
             quality_warnings=composition["quality_warnings"],
             llm_summary=composition["llm"],
             manifest_page_registry=page_registry,
-        )
-        conflict_artifact_paths = write_generation_conflict_artifacts(
-            config=self.config,
-            repo_root=self.root,
-            meta_dir=repowiki_meta_dir,
-            reports_dir=reports_dir,
-            persist_scanner_cache=False,
         )
         from repo_wiki.orchestration.hallucination_risk import build_quality_summary
 
@@ -1072,6 +1079,7 @@ class RepoWikiService:
         self,
         plan: Any,
         evidence_spans: list[EvidenceSpanRecord],
+        scanned_files: list[ScannedFile] | None = None,
     ) -> dict[str, PageEvidenceBinding]:
         from repo_wiki.evidence.ranking import (
             PageEvidenceBinding,
@@ -1082,7 +1090,9 @@ class RepoWikiService:
         for page in plan.pages:
             candidates = rank_evidence_for_page(page, evidence_spans)
             if not candidates:
-                candidates = self._fallback_candidates_from_repo_files(page, evidence_spans)
+                candidates = self._fallback_candidates_from_repo_files(
+                    page, evidence_spans, scanned_files
+                )
             bindings[page.page_id] = PageEvidenceBinding(
                 page_id=page.page_id,
                 doc_type=page.category.value,
@@ -1096,10 +1106,15 @@ class RepoWikiService:
         self,
         page: Any,
         evidence_spans: list[EvidenceSpanRecord],
+        scanned_files: list[ScannedFile] | None = None,
     ) -> list[Any]:
-        """When ranking finds nothing, bind module-named pages to matching source files."""
-        from repo_wiki.evidence.ranking import EvidenceCandidate
+        """Bind module pages only to sanitized product evidence in the declared scope."""
+        from repo_wiki.evidence.ranking import (
+            EvidenceCandidate,
+            filter_ranked_candidates_by_ownership,
+        )
         from repo_wiki.orchestration.runtime_store import EvidenceSpanRecord
+        from repo_wiki.scanner.docs_scanner import is_product_citation_source
 
         tokens = {
             str(getattr(page, "page_id", "") or "").lower(),
@@ -1112,46 +1127,18 @@ class RepoWikiService:
         if not tokens:
             return []
 
-        matched: list[EvidenceSpanRecord] = []
-        for span in evidence_spans:
-            path = str(getattr(span, "file_path", "") or "").replace(chr(92), "/").lower()
-            stem = Path(path).stem.lower()
-            name = Path(path).name.lower()
-            if any(
-                tok in (stem, name) or path.endswith("/" + tok) or tok in path.split("/")
-                for tok in tokens
-            ):
-                matched.append(span)
-        if not matched:
-            # Synthesize module spans from on-disk files when extractor previously missed them.
-            for tok in sorted(tokens):
-                for candidate in self.root.rglob(tok if "." in tok else tok + ".*"):
-                    if not candidate.is_file():
-                        continue
-                    rel = candidate.relative_to(self.root).as_posix()
-                    if any(p in rel.split("/") for p in ("tests", "test", ".git", "node_modules")):
-                        continue
-                    try:
-                        raw = candidate.read_text(encoding="utf-8", errors="ignore")
-                    except OSError:
-                        continue
-                    lines = raw.splitlines() or [""]
-                    matched.append(
-                        EvidenceSpanRecord(
-                            digest=f"fallback:{rel}",
-                            file_path=rel,
-                            line_start=1,
-                            line_end=max(1, len(lines)),
-                            language=candidate.suffix.lstrip(".") or "text",
-                            symbol=candidate.stem,
-                            span_text=chr(10).join(lines[:80]),
-                            confidence=0.6,
-                        )
-                    )
-                    break
-        results: list[Any] = []
-        for rank, span in enumerate(matched[:5]):
-            results.append(
+        def matches(path: Path, text: str) -> bool:
+            if any(part in {"tests", "test", "fixtures", "node_modules"} for part in path.parts):
+                return False
+            names = {
+                path.stem.lower(),
+                path.as_posix().lower(),
+                *(part.lower() for part in path.parts),
+            }
+            return bool(tokens & names) and is_product_citation_source(path.as_posix(), text)
+
+        def owned(spans: list[EvidenceSpanRecord]) -> list[EvidenceCandidate]:
+            candidates = [
                 EvidenceCandidate(
                     evidence_id=int(getattr(span, "id", 0) or 0),
                     span=span,
@@ -1159,8 +1146,47 @@ class RepoWikiService:
                     match_signals=["repo_file_fallback"],
                     citation_order=rank,
                 )
+                for rank, span in enumerate(spans)
+            ]
+            return filter_ranked_candidates_by_ownership(page, candidates)[:5]
+
+        existing = owned(
+            [
+                span
+                for span in evidence_spans
+                if matches(Path(span.file_path), getattr(span, "span_text", "") or "")
+            ]
+        )
+        if existing:
+            return existing
+
+        files = (
+            scanned_files
+            if scanned_files is not None
+            else RepositoryScanner(self.config).iter_scanned_files()
+        )
+        matched: list[EvidenceSpanRecord] = []
+        for item in files:
+            if not matches(item.path, item.text):
+                continue
+            lines = item.text.splitlines()[:80]
+            excerpt = "\n".join(lines)
+            if not excerpt.strip():
+                continue
+            rel = item.path.as_posix()
+            matched.append(
+                EvidenceSpanRecord(
+                    digest=hashlib.sha256(f"{rel}\n{excerpt}".encode()).hexdigest(),
+                    file_path=rel,
+                    line_start=1,
+                    line_end=len(lines),
+                    language=item.path.suffix.lstrip(".") or "text",
+                    symbol=item.path.stem,
+                    span_text=excerpt,
+                    confidence=0.6,
+                )
             )
-        return results
+        return owned(matched)
 
     def _resolve_qoder_like_llm(self) -> tuple[Any, LLMProviderConfig, dict[str, Any]]:
         """Resolve real HTTP provider when API key is set and mock is not forced; else mock.
@@ -1315,6 +1341,7 @@ class RepoWikiService:
         llm_bundle: tuple[Any, LLMProviderConfig, dict[str, Any]] | None = None,
         preflight: Any | None = None,
         source_hashes: dict[str, str] | None = None,
+        services: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         from repo_wiki.generator.composer import (
             ComposerContext,
@@ -1354,6 +1381,7 @@ class RepoWikiService:
             models=[m.model_dump() for m in snapshot.data_models],
             commands=snapshot.commands,
             product_description=product_description,
+            services=services or [],
         )
 
         pages: list[tuple[str, str]] = []
@@ -1361,17 +1389,16 @@ class RepoWikiService:
         failed_pages: list[dict[str, str]] = []
         cache_hits = 0
         cache_misses = 0
-        llm_call_count = 0
         estimated_tokens = 0
         actual_tokens = 0
         provider_failure_count = 0
         fallback_page_count = 0
-        provider_attempt_count = 0
         attempted_page_ids: list[str] = []
         provider_disabled_after_failures = False
         page_timeout_seconds = self._resolve_llm_page_timeout(llm_config)
         max_provider_failures = self._resolve_llm_max_failures()
         max_real_provider_calls = self._resolve_llm_max_real_calls()
+        composer.call_budget.limit = max_real_provider_calls
         page_limit = self._resolve_llm_page_limit()
         pages_to_compose = plan.pages[:page_limit] if page_limit else plan.pages
         from repo_wiki.orchestration.generation_invalidation import (
@@ -1449,7 +1476,7 @@ class RepoWikiService:
             )
 
         def record_compose_result(result: dict[str, Any]) -> None:
-            nonlocal llm_call_count, actual_tokens, provider_failure_count
+            nonlocal actual_tokens, provider_failure_count
             job = result["job"]
             page = job["page"]
             binding = job["binding"]
@@ -1461,7 +1488,6 @@ class RepoWikiService:
                 return
 
             output = result["output"]
-            llm_call_count += 1
             actual_tokens += output.tokens_used
 
             if output.rejected:
@@ -1583,41 +1609,9 @@ class RepoWikiService:
                 continue
 
             cache_misses += 1
-
-            if provider_disabled_after_failures:
-                write_fallback(
-                    page,
-                    binding,
-                    page_idx,
-                    self._provider_disabled_reason(
-                        max_provider_failures=max_provider_failures,
-                        max_real_provider_calls=max_real_provider_calls,
-                        provider_attempt_count=provider_attempt_count,
-                    ),
-                )
-                continue
-
-            if (
-                max_real_provider_calls is not None
-                and provider_attempt_count >= max_real_provider_calls
-            ):
-                write_fallback(
-                    page,
-                    binding,
-                    page_idx,
-                    self._provider_disabled_reason(
-                        max_provider_failures=max_provider_failures,
-                        max_real_provider_calls=max_real_provider_calls,
-                        provider_attempt_count=provider_attempt_count,
-                    ),
-                )
-                continue
-
-            provider_attempt_count += 1
-            attempted_page_ids.append(page.page_id)
             compose_jobs.append(
                 {
-                    "attempt_no": provider_attempt_count,
+                    "attempt_no": len(compose_jobs) + 1,
                     "page_idx": page_idx,
                     "page": page,
                     "binding": binding,
@@ -1641,7 +1635,7 @@ class RepoWikiService:
             while True:
                 async with admit:
                     while True:
-                        if provider_disabled_after_failures:
+                        if provider_disabled_after_failures or composer.call_budget.exhausted:
                             while job_cursor < len(compose_jobs):
                                 skipped = compose_jobs[job_cursor]
                                 job_cursor += 1
@@ -1658,7 +1652,7 @@ class RepoWikiService:
                                     self._provider_disabled_reason(
                                         max_provider_failures=max_provider_failures,
                                         max_real_provider_calls=max_real_provider_calls,
-                                        provider_attempt_count=provider_attempt_count,
+                                        provider_attempt_count=composer.call_budget.calls,
                                     ),
                                 )
                             return
@@ -1669,6 +1663,7 @@ class RepoWikiService:
                             continue
                         job = compose_jobs[job_cursor]
                         job_cursor += 1
+                        attempted_page_ids.append(job["page"].page_id)
                         in_flight += 1
                         break
                 result: dict[str, Any] | None = None
@@ -1687,9 +1682,8 @@ class RepoWikiService:
 
         pages = [page_results[idx] for idx in sorted(page_results)]
         page_metadata = [page_metadata_by_idx[idx] for idx in sorted(page_metadata_by_idx)]
-        provider_disabled_after_failures = provider_disabled_after_failures or (
-            max_real_provider_calls is not None
-            and provider_attempt_count >= max_real_provider_calls
+        provider_disabled_after_failures = (
+            provider_disabled_after_failures or composer.call_budget.exhausted
         )
 
         if hasattr(provider, "close"):
@@ -1710,8 +1704,8 @@ class RepoWikiService:
                 "actual_tokens": actual_tokens,
                 "estimated_cost_usd": estimate_cost_from_tokens(estimated_tokens, llm_config.model),
                 "actual_cost_usd": estimate_cost_from_tokens(actual_tokens, llm_config.model),
-                "llm_call_count": llm_call_count,
-                "provider_attempt_count": provider_attempt_count,
+                "llm_call_count": composer.call_budget.calls,
+                "provider_attempt_count": composer.call_budget.calls,
                 "attempted_page_ids": attempted_page_ids,
                 "provider_failure_count": provider_failure_count,
                 "fallback_page_count": fallback_page_count,
@@ -2035,7 +2029,13 @@ class RepoWikiService:
                     f"tokens={output.tokens_used} rejected={output.rejected} "
                     f"transient_try={try_no}"
                 )
-                return {"status": "ok", "job": job, "output": output}
+                reason = (output.rejection_reason or "") if output.rejected else ""
+                if not (
+                    reason.startswith("Composition error:")
+                    and self._is_transient_compose_failure(reason)
+                ):
+                    return {"status": "ok", "job": job, "output": output}
+                last_reason = reason
             except TimeoutError:
                 last_reason = f"LLM page timeout after {page_timeout_seconds:.1f}s"
                 info(
@@ -2228,6 +2228,9 @@ class RepoWikiService:
             if page_cite:
                 content += "\n\n## 源码引用\n\n" + page_cite + "\n"
 
+        content = self._enrich_list_heavy_prose(content, binding)
+        content = self._ensure_service_owner_hints(content, composition_context, binding)
+
         # D3: per-H2 章节来源 and per-mermaid 图表来源 (conservative; 待确认 when unmatched).
         content = self._append_section_sources(content, candidates)
         content = self._append_diagram_sources(content, candidates)
@@ -2241,93 +2244,99 @@ class RepoWikiService:
                     "正文中的实现细节均不得视为已验证事实，需补充证据后复核。"
                 )
 
-        content = self._enrich_list_heavy_prose(content, binding)
-        content = self._ensure_service_owner_hints(content, composition_context)
-
         return content.strip() + "\n"
 
     def _enrich_list_heavy_prose(self, content: str, binding: Any | None) -> str:
         """Turn list-only dumps into evidence-backed narrative without lowering thresholds."""
-        lines = content.splitlines()
-        if not lines:
-            return content
-        list_items = sum(1 for line in lines if line.lstrip().startswith(("- ", "* ", "+ ")))
-        fence = "```"
-        prose_lines = [
-            line
-            for line in lines
-            if line.strip()
-            and not line.lstrip().startswith(("- ", "* ", "+ ", "#", fence, "|"))
-            and not line.strip().startswith(">")
-        ]
-        total = max(1, sum(1 for line in lines if line.strip()))
-        list_ratio = list_items / total
-        prose_ratio = len(prose_lines) / total
-        if list_ratio <= 0.6 and prose_ratio >= 0.30:
-            return content
-        candidates = list(getattr(binding, "candidates", []) or []) if binding else []
-        evidence_bits: list[str] = []
-        bt = "`"
-        for candidate in candidates[:4]:
-            span = candidate.span
-            sym = span.symbol or "module"
-            evidence_bits.append(
-                f"{bt}{span.file_path}:{span.line_start}-{span.line_end}{bt} ({sym})"
-            )
-        evidence_clause = ", ".join(evidence_bits) if evidence_bits else "bound repository evidence"
-        narrative = [
-            "",
-            "## Narrative summary",
-            "",
-            f"This page was list-heavy; rewrite key facts as prose anchored to {evidence_clause}.",
-            "Keep the original lists for verification, but explain duties and risks in narrative form.",
-            "List items without repository citations remain unconfirmed.",
-            "",
-        ]
-        narrative[1] = "## " + "叙述摘要"
-        narrative[3] = (
-            "本页原先以清单为主；为满足可读性，"
-            f"这里把关键事实改写成连贯说明，并锚定到 {evidence_clause}。"
-        )
-        narrative[4] = (
-            "下列条目仍保留供核对，但正文以叙述解释职责、调用边界与维护风险，避免只堆叠符号名。"
-        )
-        narrative[5] = "若某条清单缺少对应源码引用，应视为待确认，而不是已验证实现。"
-        insert_at = 1
-        for i, line in enumerate(lines[:30]):
-            if line.startswith("## "):
-                insert_at = i
-                break
-        out = lines[:insert_at] + narrative + lines[insert_at:]
-        return chr(10).join(out)
+        from repo_wiki.evidence.citation_metrics import _outside_fences
+        from repo_wiki.evidence.citation_renderer import CiteBlock
 
-    def _ensure_service_owner_hints(self, content: str, composition_context: Any | None) -> str:
-        """Attach owner mapping lines for inventory services evidenced on this page."""
-        services: list[Any] = []
-        if composition_context is not None:
-            raw = getattr(composition_context, "services", None)
-            if isinstance(raw, list):
-                services = raw
-        if not services:
+        lines = content.splitlines()
+        visible = [line.strip() for line in _outside_fences(lines) if line.strip()]
+        if not visible or "## 叙述摘要" in visible:
             return content
-        names: list[tuple[str, str]] = []
+        list_items = sum(line.startswith(("- ", "* ", "+ ")) for line in visible)
+        if list_items / len(visible) <= 0.6:
+            return content
+
+        entries: list[str] = []
+        for candidate in (getattr(binding, "candidates", []) or [])[:4]:
+            span = candidate.span
+            link = CiteBlock(span.file_path, span.line_start, span.line_end).render_qoder_link()
+            location = f"`{span.file_path}:{span.line_start}-{span.line_end}`"
+            if span.symbol:
+                location += f" ({span.symbol})"
+            detail = ""
+            source = getattr(span, "span_text", "") or ""
+            if span.file_path.endswith(".py") and source:
+                import ast
+                import textwrap
+
+                try:
+                    module = ast.parse(textwrap.dedent(source))
+                except SyntaxError:
+                    # A span may end in the middle of a definition.
+                    continue
+                if module.body and isinstance(
+                    module.body[0], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+                ):
+                    description = ast.get_docstring(module.body[0])
+                    if description:
+                        detail = description.splitlines()[0].strip()
+            if detail:
+                entries.append(f"{detail} {link}")
+            elif span.symbol:
+                entries.append(f"{span.symbol} 的定义位置见 {location}。{link}")
+        if not entries:
+            return content
+        insert_at = next((i for i, line in enumerate(lines) if line.startswith("## ")), 1)
+        summary = ["", "## 叙述摘要", "", *entries, ""]
+        return "\n".join(lines[:insert_at] + summary + lines[insert_at:])
+
+    def _ensure_service_owner_hints(
+        self, content: str, composition_context: Any | None, binding: Any | None = None
+    ) -> str:
+        """Map only named inventory services cited by this page, with a precise source."""
+        from repo_wiki.evidence.citation_renderer import CiteBlock, repository_citation_range
+        from repo_wiki.verifier.citation_fact_coverage import extract_citation_refs_with_lines
+
+        services = getattr(composition_context, "services", None)
+        if not services or "## 服务归属" in content:
+            return content
+        locations = [
+            location
+            for ref in extract_citation_refs_with_lines(content)
+            if (location := repository_citation_range(ref.raw, self.root))
+        ]
+        owners: dict[str, str] = {}
         for item in services:
             if not isinstance(item, dict):
                 continue
             name = item.get("name") or item.get("service_id") or item.get("id")
-            evidence = str(item.get("evidence_path") or item.get("file_path") or "")
-            if isinstance(name, str) and name.strip() and evidence and evidence in content:
-                names.append((name.strip(), evidence))
-        owner_heading = "## " + "服务归属"
-        if not names or owner_heading in content:
+            evidence = item.get("evidence_path") or item.get("file_path")
+            if not isinstance(name, str) or not name.strip() or not evidence:
+                continue
+            for path, first, last in locations:
+                if path != evidence:
+                    continue
+                if binding is not None and not any(
+                    span.file_path == path
+                    and span.line_start <= first <= last <= span.line_end
+                    and name.strip()
+                    in "\n".join(
+                        span.span_text.splitlines()[
+                            first - span.line_start : last - span.line_start + 1
+                        ]
+                    )
+                    for span in (candidate.span for candidate in binding.candidates)
+                ):
+                    continue
+                link = CiteBlock(path, first, last).render_qoder_link()
+                owners[name.strip()] = f"- `{name.strip()}` 归属文件为 `{path}`，见{link}。"
+                break
+        if not owners:
             return content
-        bt = "`"
-        out_lines = [content.rstrip(), "", owner_heading, ""]
-        for name, evidence in names[:12]:
-            out_lines.append(
-                f"- {bt}{name}{bt} " + "归属：本页（证据：" + f"{bt}{evidence}{bt}" + "）"
-            )
-        return chr(10).join(out_lines) + chr(10)
+        return "\n".join([content.rstrip(), "", "## 服务归属", "", *owners.values(), ""])
 
     def _append_section_sources(self, content: str, candidates: list[Any]) -> str:
         """Append a **章节来源** block at the end of each claim-bearing H2 section."""

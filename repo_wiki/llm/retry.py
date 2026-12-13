@@ -26,6 +26,24 @@ class RetryConfig:
 
 
 @dataclass
+class ChatBudget:
+    """Count actual provider attempts for all pages in one event loop, including retries."""
+
+    limit: int | None = None
+    calls: int = 0
+
+    @property
+    def exhausted(self) -> bool:
+        return self.limit is not None and self.calls >= self.limit
+
+    def reserve(self) -> None:
+        # Reserve synchronously before yielding to a concurrent page.
+        if self.exhausted:
+            raise RuntimeError(f"provider disabled after {self.limit} real-provider attempts")
+        self.calls += 1
+
+
+@dataclass
 class RetryResult:
     """Result of a retry operation."""
 
@@ -101,6 +119,8 @@ async def chat_with_retry(
     provider: LLMProvider,
     request: repo_wiki.llm.ChatRequest,
     retry_config: RetryConfig | None = None,
+    *,
+    budget: ChatBudget | None = None,
 ) -> repo_wiki.llm.ChatResponse:
     """Send a chat request with retry logic.
 
@@ -123,6 +143,8 @@ async def chat_with_retry(
     async def _chat_rejecting_empty_content(
         chat_request: repo_wiki.llm.ChatRequest,
     ) -> repo_wiki.llm.ChatResponse:
+        if budget is not None:
+            budget.reserve()
         response = await provider.chat(chat_request)
         if assistant_content_is_empty(response.content):
             raise RetryableError(

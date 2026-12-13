@@ -692,3 +692,43 @@ async def test_three_consecutive_timeouts_still_trip_circuit_breaker(
         if "provider disabled after" in reason
     ]
     assert disabled_reasons
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limit", [1, 2])
+async def test_real_composer_retries_returned_disconnect_within_budget(
+    compose_env: Path, monkeypatch: pytest.MonkeyPatch, limit: int
+) -> None:
+    class DisconnectFirst(HealthyLLMProvider):
+        async def chat(self, request: ChatRequest) -> ChatResponse:
+            if self._call_count == 0:
+                self._call_count += 1
+                raise ConnectionError("Server disconnected without sending a response.")
+            return await super().chat(request)
+
+    monkeypatch.setenv("REPO_WIKI_LLM_REAL_MAX_CALLS", str(limit))
+    service = _service(compose_env)
+    provider = DisconnectFirst()
+    _install_provider(monkeypatch, service, provider)
+    result = await service._compose_qoder_like_pages(
+        plan=_plan(1), evidence_bindings={}, snapshot=_snapshot(compose_env), output_dir=compose_env
+    )
+    assert provider.call_count == result["llm"]["llm_call_count"] == limit
+    assert result["llm"]["fallback_page_count"] == 2 - limit
+    assert result["llm"]["provider_failure_count"] == 2 - limit
+
+
+@pytest.mark.asyncio
+async def test_concurrent_provider_retries_share_one_budget(
+    compose_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("REPO_WIKI_LLM_REAL_MAX_CALLS", "3")
+    service = _service(compose_env)
+    provider = Always529Provider()
+    _install_provider(monkeypatch, service, provider).max_retries = 2
+    result = await service._compose_qoder_like_pages(
+        plan=_plan(), evidence_bindings={}, snapshot=_snapshot(compose_env), output_dir=compose_env
+    )
+    assert provider.call_count == result["llm"]["provider_attempt_count"] == 3
+    assert result["llm"]["fallback_page_count"] == PAGE_COUNT
+    assert result["llm"]["provider_disabled_after_failures"]

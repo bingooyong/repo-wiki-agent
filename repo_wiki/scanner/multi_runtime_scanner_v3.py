@@ -24,6 +24,7 @@ from repo_wiki.orchestration.release_meta_schema import SCHEMA_VERSION_SOURCE_IN
 from repo_wiki.scanner.artifacts import is_product_source_path
 from repo_wiki.scanner.docs_scanner import extract_repository_configuration_facts
 from repo_wiki.scanner.fastapi_routes import FastAPIEndpoint, extract_fastapi_endpoints
+from repo_wiki.scanner.flask_routes import extract_flask_endpoints
 from repo_wiki.scanner.repository_scanner import RepositoryScanner
 
 # ---------------------------------------------------------------------------
@@ -205,74 +206,19 @@ def _scan_python(text: str, rel: str, record: FileScanRecord) -> None:
         )
 
 
-_HTTP_VERBS = ("get", "post", "put", "patch", "delete", "options", "head")
-_HTTP_VERB_SET = {v.upper() for v in _HTTP_VERBS}
-
-
-def _collect_flask_resource_verbs(python_files: list[tuple[str, str]]) -> dict[str, set[str]]:
-    """Map Flask-RESTful Resource subclass -> HTTP verbs declared as methods."""
-    verbs_by_class: dict[str, set[str]] = {}
-    class_pattern = re.compile(
-        r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\bResource\b[^)]*\)\s*:(.*?)(?=\nclass\s|\Z)",
-        re.DOTALL,
-    )
-    for _rel, text in python_files:
-        for class_name, body in class_pattern.findall(text):
-            verbs: set[str] = set()
-            for verb in _HTTP_VERBS:
-                if re.search(rf"^\s+def\s+{verb}\s*\(", body, re.MULTILINE):
-                    verbs.add(verb.upper())
-            if verbs:
-                verbs_by_class[class_name] = verbs
-    return verbs_by_class
-
-
 def _extract_flask_api_surfaces(python_files: list[tuple[str, str]]) -> list[dict[str, Any]]:
     """Extract Flask @app.route and Flask-RESTful add_resource endpoints."""
-    verbs_by_class = _collect_flask_resource_verbs(python_files)
-    surfaces: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, str]] = set()
-
-    def add(method: str, path: str, handler: str, evidence_path: str) -> None:
-        method_u = method.upper()
-        if method_u not in _HTTP_VERB_SET:
-            return
-        key = (method_u, path, evidence_path)
-        if key in seen:
-            return
-        seen.add(key)
-        surfaces.append(
-            {
-                "runtime": "python",
-                "method": method_u,
-                "path": path,
-                "handler": handler,
-                "evidence_path": evidence_path,
-                "file_path": evidence_path,
-            }
-        )
-
-    for rel, text in python_files:
-        for path_expr, methods in re.findall(
-            r"@app\.route\s*\(\s*[\"']([^\"']+)[\"']\s*,\s*methods\s*=\s*\[([^\]]+)\]\s*\)",
-            text,
-            re.IGNORECASE,
-        ):
-            for method in re.findall(r"['\"](\w+)['\"]", methods):
-                add(method, path_expr, "route", rel)
-        for path_expr in re.findall(r"@app\.route\s*\(\s*[\"']([^\"']+)[\"']\s*\)", text):
-            add("GET", path_expr, "route", rel)
-        for match in re.finditer(
-            r"add_resource\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([^)]+)\)",
-            text,
-        ):
-            handler = match.group(1)
-            paths = re.findall(r"['\"]([^'\"]+)['\"]", match.group(2))
-            verbs = verbs_by_class.get(handler) or {"GET"}
-            for path_expr in paths:
-                for verb in sorted(verbs):
-                    add(verb, path_expr, handler, rel)
-    return surfaces
+    return [
+        {
+            "runtime": "python",
+            "method": endpoint.method,
+            "path": endpoint.path,
+            "handler": endpoint.handler,
+            "evidence_path": endpoint.file_path,
+            "file_path": endpoint.file_path,
+        }
+        for endpoint in extract_flask_endpoints(python_files)
+    ]
 
 
 def _with_full_repo_flask_surfaces(
@@ -294,15 +240,7 @@ def _with_full_repo_flask_surfaces(
             overlayed[path] = record
             continue
         copied = dict(record)
-        existing = [
-            item
-            for item in record.get("api_surfaces", [])
-            if not (
-                item.get("runtime") == "python"
-                and isinstance(item.get("path"), str)
-                and "<" in str(item.get("path"))
-            )
-        ]
+        existing = record.get("api_surfaces", [])
         # Dedup by method+path
         seen = {(str(i.get("method")), str(i.get("path"))) for i in existing}
         merged = list(existing)

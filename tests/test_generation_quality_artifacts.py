@@ -83,6 +83,9 @@ def test_qoder_like_generation_emits_quality_registry_and_conflict_artifacts(
     repo = tmp_path / "repo"
     repo.mkdir()
     _write_small_repo(repo)
+    (repo / "docker-compose.yml").write_text(
+        "services:\n  unassigned_worker:\n    image: worker\n", encoding="utf-8"
+    )
 
     monkeypatch.setenv("REPO_WIKI_LLM_PAGE_LIMIT", "3")
     monkeypatch.setenv("REPO_WIKI_LLM_REAL_MAX_CALLS", "0")
@@ -152,6 +155,11 @@ def test_qoder_like_generation_emits_quality_registry_and_conflict_artifacts(
     assert "resolved_count" in conflict_report["summary"]
     source_inventory = json.loads((meta_dir / "source-inventory.json").read_text(encoding="utf-8"))
     assert source_inventory["runtime_entrypoints"] == []
+    assert {
+        "code": "UNIDENTIFIED_OWNER",
+        "kind": "service",
+        "identifier": "unassigned_worker",
+    } in quality_report["warnings"]
     assert (meta_dir / "docs-inventory.json").exists()
 
     manifest = json.loads(Path(result["manifest_path"]).read_text(encoding="utf-8"))

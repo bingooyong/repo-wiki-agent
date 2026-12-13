@@ -104,3 +104,13 @@ Legacy manifests are unknown, not low. Re-derive from counts and hard codes.
 
 ### Mistake: generating against a read-only reference repo
 `generate` writes runtime/eval dirs under the target root. For ai-testing use registry baselines only.
+
+## First generation and evidence recovery
+
+Use `RepositoryScanner.scan_with_files()` for both source spans and the module fallback. Pass the sanitized snapshot through `_bind_evidence_to_plan(plan, evidence_spans, scanned_files)`. An empty snapshot grants no fallback files. A second filesystem search would expose ignored or unredacted files. Bound the fallback line range to the actual excerpt (up to 80 lines).
+
+A bare `manage.py` can match `src/manage.py`. A qualified `app/config.py` must match that repository path. Apply ownership filtering before taking the five best fallback candidates. Both scanners use `extract_flask_endpoints(files)` to match cross-file registrations and method definitions. Keyword options such as `endpoint` are metadata.
+
+Generate the source inventory once before composing pages. Use it for composer services and pass it to `write_generation_conflict_artifacts` before `write_generation_quality_artifacts`. A cited service declaration identifies its source file. Missing mappings produce `UNIDENTIFIED_OWNER` in the first run's quality report. A similar filename alone is insufficient.
+
+Run `pytest tests/test_flask_route_inventory.py tests/test_accept_citation_timeout_flask_20261213.py tests/test_generation_quality_artifacts.py` to check scanner parity, bounded citations and first-run warnings.

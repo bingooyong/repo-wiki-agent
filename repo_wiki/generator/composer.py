@@ -32,7 +32,7 @@ from repo_wiki.evidence.ranking import PageEvidenceBinding
 from repo_wiki.llm.config import LLMProviderConfig
 from repo_wiki.llm.models import ChatMessage, ChatRequest, ChatResponse, LLMProvider
 from repo_wiki.llm.providers import create_mock_provider
-from repo_wiki.llm.retry import chat_with_retry
+from repo_wiki.llm.retry import ChatBudget, chat_with_retry
 from repo_wiki.planner.schema import (
     INVENTORY_SERVICE_API_PAGE_ID,
     WikiPagePlan,
@@ -71,6 +71,7 @@ class ComposerContext:
     commands: dict[str, str] = field(default_factory=dict)
     domain_groups_markdown: str = ""
     product_description: str | None = None
+    services: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -327,6 +328,7 @@ class LLMPageComposer:
 
         # Determine provider
         self._provider = self._resolve_provider(llm_provider)
+        self.call_budget = ChatBudget()
 
         # Renderers
         self._citation_renderer = CitationRenderer(workspace_root=workspace_root)
@@ -725,7 +727,7 @@ class LLMPageComposer:
             timeout=self._llm_config.timeout,
         )
 
-        return await chat_with_retry(self._provider, request)
+        return await chat_with_retry(self._provider, request, budget=self.call_budget)
 
     def _uses_compact_mock_token_cap(self) -> bool:
         """Keep the compact 1400 completion cap for mock/tests only.

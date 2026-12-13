@@ -572,3 +572,80 @@ def test_python_module_span_distinguishes_blank_and_comment_only_files() -> None
     assert _extract_python(path, " \n\n") == []
     (span,) = _extract_python(path, "\n# configuration\n\n# defaults\n")
     assert span.citation() == "config.py:2-4"
+
+
+def test_fallback_uses_only_sanitized_scoped_snapshot(tmp_path: Path) -> None:
+    from repo_wiki.planner.schema import SourceRequirement
+    from repo_wiki.scanner.repository_scanner import ScannedFile
+
+    service = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": str(tmp_path)}}))
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app/config.py").write_text("raw input", encoding="utf-8")
+    page = SimpleNamespace(
+        title="Config",
+        page_id="config",
+        source_requirements=SourceRequirement(files=["app/config.py"]),
+    )
+    outside = SimpleNamespace(file_path="elsewhere/config.py", id=1)
+    assert not _within_evidence_roots("elsewhere/config.py", ["app/config.py"])
+    assert not _within_evidence_roots("other/app/config.py", ["app/config.py"])
+    assert not _within_evidence_roots("app/../app/config.py", ["app/config.py"])
+    assert _within_evidence_roots(r"app\config.py", ["app/config.py"])
+    assert not service._fallback_candidates_from_repo_files(page, [outside], [])
+    snapshot = [
+        ScannedFile(Path(".omx/config.py"), "scratch"),
+        ScannedFile(Path("tests/config.py"), "test"),
+        ScannedFile(Path("app/config.py"), "sanitized\n" * 100),
+        ScannedFile(Path("app/config.py"), "\n"),
+    ]
+    candidates = service._fallback_candidates_from_repo_files(page, [outside], snapshot)
+    assert len(candidates) == 1
+    assert candidates[0].span.span_text.splitlines() == ["sanitized"] * 80
+    assert candidates[0].span.line_end == 80
+    page.source_requirements = None
+    assert not service._fallback_candidates_from_repo_files(page, [], snapshot[:2])
+
+
+def test_service_hints_match_only_the_cited_declaration(tmp_path: Path) -> None:
+    from repo_wiki.generator.composer import ComposerContext
+
+    service = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": str(tmp_path)}}))
+    context = ComposerContext(
+        "project",
+        "python",
+        "flask",
+        str(tmp_path),
+        services=[{"name": name, "evidence_path": "compose.yml"} for name in ("app", "worker")],
+    )
+    span = SimpleNamespace(
+        file_path="compose.yml", line_start=1, line_end=3, span_text="services:\n  app:\n  worker:"
+    )
+    binding = SimpleNamespace(candidates=[SimpleNamespace(span=span)])
+    page = "# Application\n<cite>compose.yml:2</cite>"
+    result = service._ensure_service_owner_hints(page, context, binding)
+    assert "`app` 归属" in result and "worker" not in result
+    assert "file://compose.yml#L2" in result
+    assert (
+        service._ensure_service_owner_hints("unrelated-compose.yml", context, binding)
+        == "unrelated-compose.yml"
+    )
+    assert (
+        service._enrich_list_heavy_prose("# Test\n- a\n- b\n- c", None) == "# Test\n- a\n- b\n- c"
+    )
+
+
+def test_list_summary_uses_bound_docstring_and_skips_partial_definition(tmp_path: Path) -> None:
+    service = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": str(tmp_path)}}))
+    page = "# Worker\n- start\n- poll\n- stop"
+    span = SimpleNamespace(
+        file_path="worker.py",
+        line_start=2,
+        line_end=3,
+        symbol="poll",
+        span_text='def poll():\n    """Fetch pending jobs."""',
+    )
+    binding = SimpleNamespace(candidates=[SimpleNamespace(span=span)])
+    enriched = service._enrich_list_heavy_prose(page, binding)
+    assert "Fetch pending jobs." in enriched and "file://worker.py#L2-L3" in enriched
+    span.span_text = "def poll("
+    assert service._enrich_list_heavy_prose(page, binding) == page

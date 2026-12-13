@@ -407,6 +407,7 @@ def write_generation_conflict_artifacts(
     meta_dir: Path,
     reports_dir: Path,
     persist_scanner_cache: bool = True,
+    source_inventory: dict[str, Any] | None = None,
 ) -> dict[str, str]:
     """Write source/docs inventories and canonical source-doc conflict reports."""
     from repo_wiki.scanner.conflict_resolver import (
@@ -416,10 +417,11 @@ def write_generation_conflict_artifacts(
     from repo_wiki.scanner.docs_scanner import scan_repository_docs_inventory
     from repo_wiki.scanner.multi_runtime_scanner_v3 import MultiRuntimeSourceScannerV3
 
-    source_inventory = MultiRuntimeSourceScannerV3(config).scan(
-        incremental=persist_scanner_cache,
-        persist_state=persist_scanner_cache,
-    )
+    if source_inventory is None:
+        source_inventory = MultiRuntimeSourceScannerV3(config).scan(
+            incremental=persist_scanner_cache,
+            persist_state=persist_scanner_cache,
+        )
     docs_inventory = scan_repository_docs_inventory(
         repo_root,
         source_inventory,

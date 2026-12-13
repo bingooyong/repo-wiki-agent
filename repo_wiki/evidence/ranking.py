@@ -430,15 +430,16 @@ def _evidence_roots_for_non_service_page(page: WikiPagePlan) -> list[str]:
 
 def _within_evidence_roots(file_path: str, roots: list[str]) -> bool:
     """Whether a candidate file lies inside one of the page's evidence roots."""
-    path = Path(file_path)
-    posix = path.as_posix()
+    path = Path(file_path.replace("\\", "/"))
+    if path.is_absolute() or ".." in path.parts:
+        return False
     for root in roots:
-        scope = Path(root)
+        scope = Path(root.replace("\\", "/"))
         root_posix = scope.as_posix().strip("/")
         if not root_posix:
             continue
-        # Exact path or basename/suffix file match (manage.py -> src/manage.py).
-        if path == scope or path.name == scope.name or posix.endswith("/" + root_posix):
+        # A bare filename may be nested. A directory-qualified path is repo-relative.
+        if path == scope or (len(scope.parts) == 1 and path.name == scope.name):
             return True
         if scope.suffix:
             continue

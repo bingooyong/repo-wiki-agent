@@ -23,3 +23,13 @@
 - ruff check / format --check：通过
 - 相关 pytest（accept+self-checkout+preflight+morning）：65 passed
 - 未调用真实 MiniMax；未打印密钥；未降阈值
+
+
+## 2026-12-13 本地集成复验
+
+- 以 PR #138 的 `61f8a2c` 为基点。扫描器和 V3 清单共用 Flask AST 路由解析，核对跨文件注册、多 URL、转换器、继承和重复路由。16 项新增扫描用例包含两项独立 CLI 进程复验。
+- 证据回退复用脱敏快照，显式路径按仓库相对路径判定。服务清单先于质量报告生成，首次运行即可记录缺失归属。服务归属提示需要精确行引用。计数器按实际发出的请求计算，并发页及两层重试共享调用上限。
+- 本仓 Qoder 于 2026-12-12 从 `69b3c89` 导出 40 个模块、176 张卡和 74 页长文。长文完成状态为 `completed`，卡片及模块文件缺失数均为零。通过 `scripts/verify_baseline_registry.py --update` 更新本仓两项登记。两份 ai-testing 指纹与历史登记相同。重新验证四项均为 PASS。
+- `python -m pytest -o addopts= -q --tb=short tests` 在基线更新后通过 2655 项，跳过 1 项。补充截断定义回归和递增 composer 缓存版本后，摘要、质量、增量和缓存四个测试文件共 83 项通过。`ruff check .`、`ruff format --check .`、`mypy repo_wiki --ignore-missing-imports` 通过。裸 mypy 在本机缺少可选 xxhash、sentence_transformers 模块。
+- 扩展 `npm test`、TypeScript 类型检查及 282 项相关 Python 测试通过。G11 仍需真实 READY 发布。第 9 项 `agent_loop` 按范围标为 N/A。
+- MiniMax-M2.7 的匹配适配器预检返回 HTTP 401 / `LLM_AUTH_INVALID`。线上 MiniMax 样例复验和产品发布仍待执行。
