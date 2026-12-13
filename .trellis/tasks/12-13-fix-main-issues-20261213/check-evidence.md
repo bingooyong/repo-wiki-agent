@@ -37,3 +37,9 @@
 ### Flask 注册范围
 
 隔离检出复现了 `index` 将跨文件 Resource 的注册位置覆盖为 0–10 的问题。修复后，`test_morning_acceptance_regressions_20261213.py` 的路由样例中，GET、POST、PUT 均指向 `src/routes/user.py` 第 6–8 行。`test_split_resource_citations_preserve_the_multiline_registration` 先失败后通过，相关 45 项测试通过。
+
+### 本地真实模型与无证据正文
+
+在隔离副本中使用 Ollama `qwen2.5:3b` 的兼容端点，对 PR 附带的两文件 Flask 路由样例限定生成前两页。`ollama-smoke` 的 probe 和 generate 均返回 0，实发两次请求，初始回退为零。strict 有 8 项 HARD 失败，发布退出 2。第二页没有 README 证据，模型却写出了不存在的 `app.py`。
+
+在进入真实模型调度和缓存命中之前对空绑定作降级，正文保留低置信标志和“待确认”。`ollama-checked` 复验时，项目概述命中原始真实缓存，另一页标记为 fallback，新增请求 0，LLM 成功率 0.5。复验保持 NOT_READY，验证及发布分别退出 1 和 2。引用、预检、熔断、profile、质量及 CLI 共 135 项回归通过。原云端样例和 MiniMax 专项仍需独立验收。

@@ -1557,6 +1557,14 @@ class RepoWikiService:
 
         for page_idx, page in page_entries:
             binding = evidence_bindings.get(page.page_id)
+            if (
+                llm_summary.get("mode") == "real"
+                and binding is not None
+                and binding.insufficient_evidence
+                and not binding.candidates
+            ):
+                write_fallback(page, binding, page_idx, "insufficient_evidence")
+                continue
             input_data = build_composer_input(page, binding, context)
             input_data.rendered_prompt = composer.render_prompt(input_data)
             input_hash = compute_composer_input_hash(
@@ -2128,6 +2136,17 @@ class RepoWikiService:
         composition_context: Any | None = None,
     ) -> str:
         from repo_wiki.planner.schema import WikiTaxonomyCategory
+
+        if (
+            binding is not None
+            and getattr(binding, "insufficient_evidence", False)
+            and not binding.candidates
+        ):
+            return (
+                f"# {page.title}\n\n## 证据状态\n\n"
+                "<!-- repo-wiki:low-confidence -->\n"
+                "待确认：本页尚未绑定可追溯的源码或文档。请先核对页面的证据范围。\n"
+            )
 
         content = markdown.strip() or f"# {page.title}\n"
         if not content.startswith("#"):

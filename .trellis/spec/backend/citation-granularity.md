@@ -114,3 +114,5 @@ A bare `manage.py` can match `src/manage.py`. A qualified `app/config.py` must m
 Generate the source inventory once before composing pages. Use it for composer services and pass it to `write_generation_conflict_artifacts` before `write_generation_quality_artifacts`. A cited service declaration identifies its source file. Missing mappings produce `UNIDENTIFIED_OWNER` in the first run's quality report. A similar filename alone is insufficient.
 
 Run `pytest tests/test_flask_route_inventory.py tests/test_accept_citation_timeout_flask_20261213.py tests/test_generation_quality_artifacts.py` to check scanner parity, bounded citations and first-run warnings.
+
+For real runs, an explicitly insufficient binding with zero candidates must reach `write_fallback` before cache lookup or provider admission. Return the low-confidence marker and a pending section. Verify that `llm_success_ratio` excludes this page, `provider_failure_count` stays zero and cached ungrounded claims never appear in the rendered page.

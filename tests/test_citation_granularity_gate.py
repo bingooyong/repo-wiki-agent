@@ -408,10 +408,11 @@ class TestPageContractWiring:
     def test_insufficient_evidence_adds_pending_section_and_marker(self, tmp_path):
         rendered = _service(tmp_path)._enforce_qoder_page_contract(
             page=_page(),
-            markdown="# Billing Service\n\n## 简介\n\n说明。",
+            markdown="# Billing Service\n\n## 简介\n\n虚构入口 app.py 负责注册所有路由。",
             binding=_binding([], insufficient=True),
             add_mermaid=False,
         )
+        assert "app.py" not in rendered
         assert "## 证据状态" in rendered
         assert "待确认" in rendered
         assert "<!-- repo-wiki:low-confidence -->" in rendered

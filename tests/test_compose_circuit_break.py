@@ -732,3 +732,34 @@ async def test_concurrent_provider_retries_share_one_budget(
     assert provider.call_count == result["llm"]["provider_attempt_count"] == 3
     assert result["llm"]["fallback_page_count"] == PAGE_COUNT
     assert result["llm"]["provider_disabled_after_failures"]
+
+
+@pytest.mark.asyncio
+async def test_empty_binding_never_promotes_unverified_prose_or_spends_budget(
+    compose_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from repo_wiki.evidence.ranking import PageEvidenceBinding
+
+    service = _service(compose_env)
+    provider = HealthyLLMProvider()
+    _install_provider(monkeypatch, service, provider)
+    plan = _plan(1)
+    page_id = plan.pages[0].page_id
+    binding = PageEvidenceBinding(
+        page_id=page_id,
+        doc_type="overview",
+        candidates=[],
+        insufficient_evidence=True,
+        bound_count=0,
+    )
+    result = await service._compose_qoder_like_pages(
+        plan=plan,
+        evidence_bindings={page_id: binding},
+        snapshot=_snapshot(compose_env),
+        output_dir=compose_env,
+    )
+    assert result["page_metadata"][0]["generation_mode"] == "fallback"
+    assert result["page_metadata"][0]["low_confidence"] is True
+    assert "待确认" in result["pages"][0][1]
+    assert result["llm"]["llm_success_ratio"] == 0
+    assert result["llm"]["provider_failure_count"] == provider.call_count == 0
