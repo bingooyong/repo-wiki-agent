@@ -391,3 +391,44 @@ def test_flask_surface_merge_adds_orphan_and_deduplicates() -> None:
     cached = {"routes.py": {"api_surfaces": merged["routes.py"]["api_surfaces"]}}
     again = _with_full_repo_flask_surfaces(cached, [("routes.py", source)])
     assert len(again["routes.py"]["api_surfaces"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("app.ts", "fetch('/api/items');\n"),
+        ("main.go", "package main\nfunc main() {}\n"),
+        ("openapi.json", '{"openapi":"3.0","paths":{"/items":{"get":{}}}}'),
+        ("schema.prisma", "model User { id Int @id }\n"),
+        ("Dockerfile", "FROM python:3.13\n"),
+        ("docker-compose.yml", "services:\n  api:\n    image: app\n"),
+    ],
+)
+def test_multi_runtime_scanner_handles_changed_file_types(path: str, text: str) -> None:
+    from repo_wiki.scanner.multi_runtime_scanner_v3 import scan_single_file
+
+    record = scan_single_file(Path(path), text)
+    assert record.path == path
+    assert record.content_sha256
+    assert record.language
+
+
+@pytest.mark.parametrize(
+    "category",
+    [WikiTaxonomyCategory.API_REFERENCE, WikiTaxonomyCategory.DATA_MODELS],
+)
+def test_fallback_markdown_covers_truthful_category_sections(
+    category: WikiTaxonomyCategory,
+) -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    page = SimpleNamespace(
+        title="Fallback",
+        page_id="fallback",
+        output_path="fallback.md",
+        category=category,
+        diagram_requirements={"required": False},
+        source_requirements=None,
+    )
+    out = svc._fallback_markdown_for_failed_page(page, None)
+    assert "Fallback" in out
+    assert "## 详细组件分析" in out
