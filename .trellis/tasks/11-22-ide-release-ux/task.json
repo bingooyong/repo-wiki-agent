@@ -12,11 +12,11 @@
   "assignee": "bingooyong",
   "createdAt": "2026-11-22",
   "completedAt": null,
-  "branch": "bingooyong/ide-release-ux",
+  "branch": "integrate/trellis-qoder-plus-20261212",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
-  "pr_url": null,
+  "commit": "71d6710",
+  "pr_url": "https://github.com/bingooyong/repo-wiki-agent/pull/136",
   "subtasks": [],
   "children": [],
   "parent": "11-22-qoder-plus-roadmap",
@@ -28,6 +28,6 @@
     "README.md",
     "docs/00-overview.md"
   ],
-  "notes": "2026-12-04: extension lifecycle UI and Node integration coverage implemented. Cursor 1.147.0 temporary-profile host loaded the development extension and exercised activation/sidebar/preview; a full real READY release remains unavailable (G11 QODER_META_ROOT_MISSING), so READY end-to-end acceptance stays open.",
+  "notes": "2026-12-04: extension lifecycle UI and Node integration coverage implemented. Cursor 1.147.0 temporary-profile host loaded the development extension and exercised activation/sidebar/preview; a full real READY release remains unavailable (G11 QODER_META_ROOT_MISSING), so READY end-to-end acceptance stays open.\n2026-12-14 已核对 ec8f5be 的主线集成提交 71d6710。扩展 npm test 和 TypeScript noEmit 通过。当前候选因高幻觉风险被拒，G11 等待真实 READY 和双宿主验收。",
   "meta": {}
 }

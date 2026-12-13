@@ -12,11 +12,11 @@
   "assignee": "bingooyong",
   "createdAt": "2026-11-22",
   "completedAt": null,
-  "branch": null,
+  "branch": "integrate/trellis-qoder-plus-20261212",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
-  "pr_url": null,
+  "commit": "e5c51de",
+  "pr_url": "https://github.com/bingooyong/repo-wiki-agent/pull/136",
   "subtasks": [],
   "children": [
     "11-22-baseline-ai-testing-wiki",
@@ -31,6 +31,6 @@
   ],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "2026-12-14 5/9 子任务已归档。完整候选比较 NOT_READY，纯 CLI 仓库 HTTP 门禁和业务必审页待裁定，评审签名、G005、真实发布仍开放。",
   "meta": {}
 }

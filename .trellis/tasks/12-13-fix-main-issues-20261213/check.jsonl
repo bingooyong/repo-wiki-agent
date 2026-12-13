@@ -3,3 +3,4 @@
 {"file": ".trellis/tasks/12-13-fix-main-issues-20261213/check-evidence.md", "reason": "段末来源标记缺陷与回归验证记录"}
 {"file": "tests/test_llm_page_composer.py", "reason": "段末来源标记转换及 composer cache 版本隔离回归"}
 {"file": "tests/test_page_composer_cache.py", "reason": "段末来源标记转换及 composer cache 版本隔离回归"}
+{"file": "docs/eval/2026-12-14-local-acceptance.md", "reason": "PR #140 已合并为 7f533ba。修复版两页 Flask 样例冷、热调用分别为 1 和 0，均有 1 页回退。原云端样例和轮换后的 MiniMax 运行凭据仍待提供。", "date": "2026-12-14"}

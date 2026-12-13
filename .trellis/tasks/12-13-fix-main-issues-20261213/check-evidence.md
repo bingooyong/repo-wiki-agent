@@ -92,3 +92,11 @@ The first implementation review found a mismatch in the prompt contract. The pro
 Two regression tests reproduced the prompt mismatch and the citation association defect. The prompt now asks for the marker at the end of the supported paragraph. The resolver places standalone citations immediately after the claim and retains every repeated citation while inserting the source excerpt once. The cache format version is now 5 so prior output is not reused.
 
 The new regression tests and focused composer, cache, and preflight tests pass. The full Python suite after this follow-up passed 2664 tests with one skipped in 201.00 seconds. Ruff check, Ruff format check, path-specific mypy, and `git diff --check` also passed.
+
+## 2026-12-14 主线合并与候选复核
+
+PR #138 合并为 `0b36b99`，PR #140 合并为 `7f533ba`。PR #140 的 14 项检查和合并后 5 个工作流通过。`trellis/acceptance-20261214` 从该主线继续修复证据、来源、链接和缓存。`ce43428` 和 `f23f437` 为本轮实现，`8896197` 让打包回归直接使用 TOML 解析器读取 `pyproject.toml`。
+
+在隔离检出中运行 `uv sync --frozen --extra dev --offline --python 3.13`，使用该检出自己的 editable 安装。`python -m pytest -q -o addopts= -rs --tb=short` 为 2687 passed、1 skipped、576 条 pathspec 弃用警告，用时 206.99 秒。跳过项缺少 `.apm/Memory/Memory_Root.md`。Ruff 检查和格式、mypy 的 134 个生产文件、扩展 npm test 与 TypeScript noEmit、四份基线校验和 `git diff --check` 均通过。
+
+本仓模块图前八个模块链接均可解析，两文件 Flask 样例的库存含 3 个接口，冷启动模型调用 1 次，回放 0 次。两次均有 1 页缺证据回退。同一云端 Flask 样例的 MiniMax 复测仍缺输入，执行项 9 保持开放。原 PRD 范围第 9 项 `agent-loop-handbook` 不适用。完整候选、修复后抽样及发布拒绝见[验收报告](../../../docs/eval/2026-12-14-local-acceptance.md)。

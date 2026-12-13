@@ -1,1 +1,2 @@
 {"file": "docs/plans/display-and-wiki-generation-optimization-roadmap.md", "reason": "展示层与生成层优化项的优先级和验收方式"}
+{"file": "docs/eval/2026-12-14-local-acceptance.md", "reason": "5/9 子任务已归档。完整候选比较 NOT_READY，纯 CLI 仓库 HTTP 门禁和业务必审页待裁定，评审签名、G005、真实发布仍开放。", "date": "2026-12-14"}
