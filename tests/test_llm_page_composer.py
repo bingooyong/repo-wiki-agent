@@ -1083,6 +1083,35 @@ def test_composer_resolves_only_claims_selected_by_author(tmp_path):
     assert coverage["covered"] == 1 and coverage["total"] == 2
 
 
+def test_inline_source_mark_at_paragraph_end_expands_nearby_citation_and_source(tmp_path):
+    composer = create_composer(workspace_root=tmp_path)
+    page_input = _bound_api_input(tmp_path)
+    claim = "配置文件只在目标路径存在时读取。"
+
+    normalized = composer._resolve_source_marks(
+        f"# 配置\n\n{claim} <!-- source:S1 -->\n",
+        page_input.evidence_binding,
+    )
+
+    citation = "src/core/config.py:216-219"
+    assert f"{claim} <cite>{citation}</cite>" in normalized
+    assert page_input.evidence_binding.candidates[0].span.span_text in normalized
+    assert "<!-- source:S1 -->" not in normalized
+
+
+def test_inline_source_mark_rejects_unknown_sources_and_preserves_code_examples(tmp_path):
+    composer = create_composer(workspace_root=tmp_path)
+    page_input = _bound_api_input(tmp_path)
+
+    with pytest.raises(ValueError, match="Unknown bound source excerpt S99"):
+        composer._resolve_source_marks(
+            "配置入口 <!-- source:S99 -->\n", page_input.evidence_binding
+        )
+
+    literal = "行内示例 `<!-- source:S1 -->` 不展开。\n"
+    assert composer._resolve_source_marks(literal, page_input.evidence_binding) == literal
+
+
 def test_excerpt_limits_keep_exact_lines_and_protect_literal_examples(tmp_path):
     composer = create_composer(workspace_root=tmp_path)
     page_input = _bound_api_input(tmp_path)

@@ -1,2 +1,5 @@
 {"file": "tests/test_llm_config.py", "reason": "defaults"}
 {"file": "tests/test_scanner_artifacts.py", "reason": "flask + modules"}
+{"file": ".trellis/tasks/12-13-fix-main-issues-20261213/check-evidence.md", "reason": "段末来源标记缺陷与回归验证记录"}
+{"file": "tests/test_llm_page_composer.py", "reason": "段末来源标记转换及 composer cache 版本隔离回归"}
+{"file": "tests/test_page_composer_cache.py", "reason": "段末来源标记转换及 composer cache 版本隔离回归"}

@@ -563,6 +563,26 @@ class LLMPageComposer:
                     lines[number - 1] = f"\n{source.block}\n\n<cite>{source.citation}</cite>\n"
                     inserted.add(key)
                 continue
+
+            line_content = line.rstrip("\r\n")
+            line_ending = line[len(line_content) :]
+            inline_marker = re.search(r"[ \t]*<!-- source:(S[0-9]+) -->[ \t]*$", line_content)
+            if inline_marker:
+                key = inline_marker[1]
+                if key not in sources:
+                    raise ValueError(f"Unknown bound source excerpt {key}")
+                source = sources[key]
+                if not source.block:
+                    raise ValueError(f"No source text for {key}")
+                claim = line_content[: inline_marker.start()].rstrip()
+                separator = " " if claim else ""
+                resolved_line = f"{claim}{separator}<cite>{source.citation}</cite>"
+                if key not in inserted:
+                    resolved_line += f"\n\n{source.block}"
+                    inserted.add(key)
+                lines[number - 1] = f"{resolved_line}{line_ending}"
+                continue
+
             # A literal inline-code example may contain the citation syntax itself.
             chunks = re.split(r"(`+[^`]*`+)", line)
             lines[number - 1] = "".join(

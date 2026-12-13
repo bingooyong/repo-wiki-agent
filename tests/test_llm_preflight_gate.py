@@ -208,6 +208,19 @@ def test_auth_invalid_classification(status: int) -> None:
     assert DUMMY_KEY not in result.message + str(result.hint)
 
 
+def test_anthropic_compatible_auth_hint_matches_selected_endpoint() -> None:
+    result = run_preflight(
+        _config(provider="minimax", base_url=ANTHROPIC_BASE),
+        transport=_transport(401, payload={"error": {"message": "invalid api key"}}),
+    )
+
+    assert result.reason_code == REASON_AUTH_INVALID
+    assert "Anthropic-compatible" in result.hint
+    assert "OpenAI-compatible endpoint" not in result.hint
+    assert DUMMY_KEY_ENV in result.hint
+    assert DUMMY_KEY not in result.hint
+
+
 def test_html_404_hint_blames_console_host() -> None:
     html = "<!DOCTYPE html><html><head><title>MiniMax Console</title></head><body></body></html>"
     result = run_preflight(

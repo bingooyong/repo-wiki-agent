@@ -53,6 +53,10 @@ Risk rule (integer cross-multiplication at the 0.2 boundary): high = any invalid
 
 Publisher: `release_risk_decision` must_refuse ⇒ `ReleasePublishError(reason_code=RELEASE_HALLUCINATION_RISK_HIGH)` before tree work and after authoritative rerun; readiness/strict/G005 gates keep their own authority.
 
+#### Composer source selection marks
+
+The LLM composer accepts `<!-- source:S<n> -->` as a standalone line or as a paragraph-ending marker. A paragraph-ending marker becomes an adjacent `<cite>` using that bound source path and line range, followed by the selected source excerpt. Unknown source ids and sources without text reject the output. Marker syntax inside fenced or inline code remains literal. Changes to this deterministic output format increment `COMPOSER_VERSION` so old cache entries are not reused under the new contract.
+
 ### 4. Validation & Error Matrix
 
 | Condition | Behavior |

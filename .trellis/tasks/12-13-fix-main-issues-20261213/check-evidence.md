@@ -43,3 +43,43 @@
 在隔离副本中使用 Ollama `qwen2.5:3b` 的兼容端点，对 PR 附带的两文件 Flask 路由样例限定生成前两页。`ollama-smoke` 的 probe 和 generate 均返回 0，实发两次请求，初始回退为零。strict 有 8 项 HARD 失败，发布退出 2。第二页没有 README 证据，模型却写出了不存在的 `app.py`。
 
 在进入真实模型调度和缓存命中之前对空绑定作降级，正文保留低置信标志和“待确认”。`ollama-checked` 复验时，项目概述命中原始真实缓存，另一页标记为 fallback，新增请求 0，LLM 成功率 0.5。复验保持 NOT_READY，验证及发布分别退出 1 和 2。引用、预检、熔断、profile、质量及 CLI 共 135 项回归通过。原云端样例和 MiniMax 专项仍需独立验收。
+
+
+## 2026-12-13 source 标记回归
+
+在隔离的本仓 Ollama 诊断运行中，候选尚未完成时缓存了 32 页，其中 2 页的段末 `<!-- source:S<n> -->` 标记仍作为注释留在正文，未转换为近邻引用或来源片段。候选 manifest 尚未落盘，因此该运行只作为缺陷发现证据，不作为验收通过证据。
+
+回归用例先于实现运行，2 项新测试均按预期失败，分别复现段末标记未转换和未知内联来源未被拒绝。修复后，composer 识别段末作者选择，写入相邻路径与行号引用并展开绑定源码；未知来源会被拒绝，围栏代码与行内代码中的字面示例保持原样。composer cache 版本从 3 提升到 4，使旧输出不会被当作新格式结果复用。
+
+验证结果：`tests/test_llm_page_composer.py`、`tests/test_page_composer_cache.py`、增量/重试缓存、引用粒度与发布门禁共 199 项通过；修改文件的 Ruff、格式和 mypy 复验记录于本次提交。MiniMax 第三轮生成、基于当前修复提交的完整真实生成验收、人工复核和 READY 发布仍待完成。
+
+
+## 2026-12-13 MiniMax credential and protocol diagnosis
+
+The ignored project `.env` configures `provider=openai`, an Anthropic-compatible MiniMax base path, and an API key environment reference. It does not define `REPO_WIKI_PILOT_KEY`. I loaded its existing credential only into one-shot child processes and redacted the value before displaying probe output. With `provider=minimax` and MiniMax M2.7, preflight returned HTTP 401 / `LLM_AUTH_INVALID` on the official OpenAI-compatible and Anthropic-compatible paths for both `api.minimaxi.com` and `api.minimax.io`. No generation was started after those failures and `.env` was not modified.
+
+The Anthropic-compatible probe had a diagnostic defect: `_auth_hint` described the selected `/anthropic` route as an OpenAI-compatible endpoint. A mocked 401 regression test failed before the fix. The hint now reports the actual Anthropic-compatible path and tells the operator to check key activity, host, region, and protocol without exposing the key. The focused preflight auth tests pass 3 cases. After the hint and source-marker/cache changes, the full Python suite passed 2662 tests with 1 skipped.
+
+The MiniMax third generation remains blocked by the credential rejection. The OpenAI and Anthropic protocol tests establish that changing only the adapter/base URL did not make the available credential acceptable.
+
+
+## 2026-12-13 local full-repository real-model diagnostic
+
+A clean isolated repository checkout at `ed17b34a25d388aeb3da8950fd9f55ab7079a1fa` generated the full 77-page `ollama-dogfood` candidate with the local Ollama `qwen2.5:3b` model. The provider was OpenAI-compatible at the local Ollama endpoint. Generation succeeded in 3930.14 seconds with 77 cache misses and no fallback substitution. The run manifest reported `readiness_state=READY`, `git_fresh=true`, and `target_dirty=false`. Strict verification still failed, so this run state did not become a stable READY release.
+
+Strict verification returned 10 HARD failures and 21 passes. The failure codes and measurements were:
+
+- `QODER_PAGE_QUALITY_STATE_DEGRADED` — three pages were DEGRADED.
+- `QODER_UNRESOLVED_FACT_CONFLICT` — 14 source-document conflicts remained unresolved.
+- `QODER_CITATION_FACT_COVERAGE_LOW` — 0 of 1376 factual claims had qualifying citations.
+- `QODER_CITATION_MISSING` — `数据迁移策略.md` and `数据库架构.md` had no citations.
+- `QODER_CITATION_GRANULARITY_LOW` — line-anchor coverage was 79.22% and section-source coverage was 32.28%, below 90%.
+- `QODER_FILE_REF_BROKEN` — four internal file links were broken in the developer-guide pages.
+- `QODER_API_MERMAID_MISSING` — three core API pages had no Mermaid diagram.
+- `QODER_API_AGGREGATION_LOW` — zero of five API pages met aggregation requirements.
+- `QODER_PAGE_DUMP` — 28 pages were classified as dumps.
+- `QODER_PROSE_TOO_LOW` — 22 pages were below the prose-density threshold.
+
+The Qoder comparison returned `NOT_READY`. Publish exited 2 with `RELEASE_HALLUCINATION_RISK_HIGH`. The generation used the pre-fix commit `ed17b34`, so it does not validate the later composer source-marker or preflight-hint changes. The current tree's full Python suite subsequently passed 2662 tests with one skipped.
+
+The retained run manifest SHA-256 is `593650ab6716f3d79c8c683877ff0ecc57f554de9840319b74435a60a747e635`. The strict report SHA-256 is `6c865c5f4cfb82577f32f49ffa0eeb98053ad180f7f73f7dde6bd4af258d91ea`, and the Qoder comparison JSON SHA-256 is `a5133067ce4ead567fcd2da723209f7b40960d36c38b86b91739273f4cc795e4`. The source artifacts remain under the isolated acceptance directory while it exists.

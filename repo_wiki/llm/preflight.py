@@ -365,6 +365,13 @@ def _endpoint_mismatch_hint(config: LLMProviderConfig, response: httpx.Response)
 
 
 def _auth_hint(config: LLMProviderConfig, status: int) -> str:
+    if uses_anthropic_compatible_api(config):
+        return (
+            f"HTTP {status} from {_host_of(config)}: the credential in env var "
+            f"{config.api_key_env} was rejected by the Anthropic-compatible endpoint "
+            f"{config.base_url}. Confirm the key is active and issued for this host, "
+            f"region, and API protocol. The key value is never logged."
+        )
     return (
         f"HTTP {status} from {_host_of(config)}: the API key in env var "
         f"{config.api_key_env} is not accepted by this endpoint. Keys are host/protocol "

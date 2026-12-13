@@ -394,6 +394,28 @@ class TestComputeComposerInputHash:
 
         assert hash1 == hash2
 
+    def test_different_composer_version_produces_different_hash(
+        self,
+        sample_page: WikiPagePlan,
+        sample_context: ComposerContext,
+        sample_skeleton: ArticleSkeleton,
+    ):
+        from repo_wiki.prompts.contracts import get_contract_for_page_type
+
+        contract = get_contract_for_page_type(PagePromptType.OVERVIEW)
+        page_input = ComposerInput(
+            page_plan=sample_page,
+            evidence_binding=None,
+            skeleton=sample_skeleton,
+            contract=contract,
+            context=sample_context,
+        )
+
+        previous_hash = compute_composer_input_hash(page_input, composer_version="3")
+        current_hash = compute_composer_input_hash(page_input, composer_version="4")
+
+        assert previous_hash != current_hash
+
     def test_different_model_different_hash(
         self,
         sample_page: WikiPagePlan,
