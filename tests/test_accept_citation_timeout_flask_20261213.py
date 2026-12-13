@@ -320,7 +320,9 @@ def test_flask_restful_surfaces_include_all_declared_verbs() -> None:
     assert {"GET", "POST", "PUT"}.issubset(methods)
 
 
-def test_self_checkout_protection_only_matches_tracked_existing_file(tmp_path: Path) -> None:
+def test_self_checkout_protection_only_matches_tracked_existing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from repo_wiki.generator.io import is_protected_self_checkout_file
 
     (tmp_path / ".git").mkdir()
@@ -330,7 +332,7 @@ def test_self_checkout_protection_only_matches_tracked_existing_file(tmp_path: P
     tracked.write_text("old\n", encoding="utf-8")
     import repo_wiki.generator.io as io_module
 
-    io_module._TRACKED_CACHE[tmp_path] = frozenset({"README.md"})
+    monkeypatch.setitem(io_module._TRACKED_CACHE, tmp_path.resolve(), frozenset({"README.md"}))
     assert is_protected_self_checkout_file(tracked)
     assert not is_protected_self_checkout_file(tmp_path / "new.md")
 
@@ -485,3 +487,88 @@ def test_summarize_evidence_for_fallback_deduplicates_and_truncates() -> None:
     )
     assert result["files"] and len(result["files"]) == 1
     assert result["snippets"][0]["summary"].endswith("...")
+
+
+def test_list_summary_preserves_items_and_anchors_before_first_section() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    span = SimpleNamespace(file_path="src/manage.py", line_start=2, line_end=8, symbol="main")
+    binding = SimpleNamespace(candidates=[SimpleNamespace(span=span)])
+    section = "## Commands\n- init\n- index\n- generate\n- verify"
+    page = f"# Usage\n{section}"
+    enriched = svc._enrich_list_heavy_prose(page, binding)
+    assert enriched.startswith("# Usage\n")
+    assert enriched.endswith(section)
+    assert "`src/manage.py:2-8` (main)" in enriched
+    assert svc._enrich_list_heavy_prose("", None) == ""
+    assert svc._enrich_list_heavy_prose(enriched, binding) == enriched
+
+
+def test_owner_hints_require_evidence_on_page_and_are_idempotent() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    context = SimpleNamespace(
+        services=[
+            None,
+            {"service_id": "web", "file_path": "src/web.py"},
+            {"name": "worker", "evidence_path": "src/worker.py"},
+            {"id": "missing"},
+        ]
+    )
+    page = "# Web\n<cite>src/web.py:1-4</cite>"
+    result = svc._ensure_service_owner_hints(page, context)
+    assert result.startswith(page)
+    assert "`web` 归属" in result and "`src/web.py`" in result
+    assert "worker" not in result and "missing" not in result
+    assert svc._ensure_service_owner_hints(result, context) == result
+    assert svc._ensure_service_owner_hints("# Other", context) == "# Other"
+
+
+@pytest.mark.parametrize("inventory", ["{", "[]", '{"services":{}}'])
+def test_invalid_inventory_does_not_invent_owner_warnings(tmp_path: Path, inventory: str) -> None:
+    (tmp_path / "source-inventory.json").write_text(inventory, encoding="utf-8")
+    assert _owner_unidentified_warnings(tmp_path) == []
+
+
+def test_owner_warnings_filter_invalid_and_duplicate_services(tmp_path: Path) -> None:
+    (tmp_path / "source-inventory.json").write_text(
+        '{"services":[null,{}, {"name":" "},{"service_id":"web"},{"id":"web"}]}', encoding="utf-8"
+    )
+    assert _owner_unidentified_warnings(tmp_path) == [
+        {"code": "UNIDENTIFIED_OWNER", "kind": "service", "identifier": "web"}
+    ]
+
+
+def test_flask_overlay_reconciles_converter_paths_and_preserves_cached_routes() -> None:
+    from repo_wiki.scanner.multi_runtime_scanner_v3 import _with_full_repo_flask_surfaces
+
+    source = """
+@app.route("/items/<int:id>", methods=["get", "GET", "PATCH", "INVALID"])
+def item(id): pass
+@app.route("/health")
+def health(): pass
+"""
+    cached = {
+        "app.py": {
+            "api_surfaces": [
+                {"runtime": "python", "path": "/items/<int:id>", "method": "GET"},
+                {"runtime": "python", "path": "/status", "method": "GET"},
+            ]
+        },
+        "other.py": {"api_surfaces": []},
+    }
+    result = _with_full_repo_flask_surfaces(cached, [("app.py", source)])
+    routes = result["app.py"]["api_surfaces"]
+    assert sorted((item["method"], item["path"]) for item in routes) == [
+        ("GET", "/health"),
+        ("GET", "/items/<int:id>"),
+        ("GET", "/status"),
+        ("PATCH", "/items/<int:id>"),
+    ]
+    assert result["other.py"] == cached["other.py"]
+    assert len(cached["app.py"]["api_surfaces"]) == 2
+
+
+def test_python_module_span_distinguishes_blank_and_comment_only_files() -> None:
+    path = Path("config.py")
+    assert _extract_python(path, " \n\n") == []
+    (span,) = _extract_python(path, "\n# configuration\n\n# defaults\n")
+    assert span.citation() == "config.py:2-4"
