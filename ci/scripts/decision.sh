@@ -56,7 +56,8 @@ case $PROFILE in
       exit 1
     fi
     SCORE_THRESHOLD=0.85
-    SCORE_COMPARE=$(echo "$OVERALL_SCORE < $SCORE_THRESHOLD" | bc -l 2>/dev/null || echo "0")
+    # Prefer python float compare; on failure REJECT (echo 1), never approve via "0".
+    SCORE_COMPARE=$(python3 -c "import sys; s=float(sys.argv[1]); t=float(sys.argv[2]); print(1 if s < t else 0)" "$OVERALL_SCORE" "$SCORE_THRESHOLD" 2>/dev/null || echo "1")
     if [ "$SCORE_COMPARE" = "1" ]; then
       echo "❌ REJECTED: score $OVERALL_SCORE < $SCORE_THRESHOLD"
       exit 1
@@ -74,7 +75,8 @@ case $PROFILE in
       exit 1
     fi
     SCORE_THRESHOLD=0.70
-    SCORE_COMPARE=$(echo "$OVERALL_SCORE < $SCORE_THRESHOLD" | bc -l 2>/dev/null || echo "0")
+    # Prefer python float compare; on failure REJECT (echo 1), never approve via "0".
+    SCORE_COMPARE=$(python3 -c "import sys; s=float(sys.argv[1]); t=float(sys.argv[2]); print(1 if s < t else 0)" "$OVERALL_SCORE" "$SCORE_THRESHOLD" 2>/dev/null || echo "1")
     if [ "$SCORE_COMPARE" = "1" ]; then
       echo "⚠️ WARNING: score $OVERALL_SCORE < $SCORE_THRESHOLD"
     fi

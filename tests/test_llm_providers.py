@@ -150,8 +150,9 @@ class TestCreateMinimaxProvider:
         """Test create_minimax_provider with defaults."""
         provider = create_minimax_provider()
         assert provider.name == "minimax"
-        assert provider._config.model == "abab6-chat"
+        assert provider._config.model == "MiniMax-M3"
         assert provider._config.api_key_env == "MINIMAX_API_KEY"
+        assert provider._config.base_url == "https://api.minimaxi.com/v1"
 
     def test_create_with_custom_model(self) -> None:
         """Test create_minimax_provider with custom model."""

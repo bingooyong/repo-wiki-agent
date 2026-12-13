@@ -35,6 +35,8 @@ skills/
 skills-lock.json
 
 # Python
+*.egg-info/
+repo_wiki.egg-info/
 __pycache__/
 *.py[cod]
 *$py.class

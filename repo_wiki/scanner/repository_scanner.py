@@ -550,7 +550,8 @@ class RepositoryScanner:
                     interfaces=[],
                     data_models=[],
                     owner="unknown",
-                    doc_path=f"docs/modules/{module_path.replace('/', '-')}.md"
+                    # Keep in sync with module_document_contract(module.name)
+                    doc_path=f"docs/modules/{name.replace('/', '-')}.md"
                     if module_path != "."
                     else "docs/modules/root.md",
                 )
@@ -742,12 +743,63 @@ class RepositoryScanner:
                     )
                 )
 
+        # Flask-RESTful: Api(...).add_resource(ResourceClass, "/path", ...)
+        resource_verbs = self._collect_flask_restful_resource_verbs(files)
+        for file in files:
+            if file.path.suffix.lower() != ".py":
+                continue
+            if not is_product_fact_path(file.path.as_posix()):
+                continue
+            module_path = self._choose_module_path(file.path)
+            module_name = modules[module_path].name if module_path in modules else module_path
+            for match in re.finditer(
+                r"add_resource\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([^)]+)\)",
+                file.text,
+            ):
+                handler = match.group(1)
+                path_args = match.group(2)
+                paths = re.findall(r"['\"]([^'\"]+)['\"]", path_args)
+                verbs = resource_verbs.get(handler) or {"GET"}
+                for path_expr in paths:
+                    for method in sorted(verbs):
+                        if method in _HTTP_METHODS:
+                            endpoints.append(
+                                Endpoint(
+                                    method=method,
+                                    path=path_expr,
+                                    module=module_name,
+                                    handler=handler,
+                                    file_path=file.path.as_posix(),
+                                )
+                            )
+
         dedup: dict[tuple[str, str, str, str], Endpoint] = {}
         for endpoint in endpoints:
             if endpoint.method in _HTTP_METHODS:
                 key = (endpoint.method, endpoint.path, endpoint.module, endpoint.file_path)
                 dedup[key] = endpoint
         return list(dedup.values())
+
+    def _collect_flask_restful_resource_verbs(
+        self, files: list[ScannedFile]
+    ) -> dict[str, set[str]]:
+        """Map Resource subclass name -> HTTP verbs from def get/post/... methods."""
+        verbs_by_class: dict[str, set[str]] = {}
+        class_pattern = re.compile(
+            r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\bResource\b[^)]*\)\s*:(.*?)(?=\nclass\s|\Z)",
+            re.DOTALL,
+        )
+        for file in files:
+            if file.path.suffix.lower() != ".py":
+                continue
+            for class_name, body in class_pattern.findall(file.text):
+                verbs: set[str] = set()
+                for verb in ("get", "post", "put", "patch", "delete", "options", "head"):
+                    if re.search(rf"^\s+def\s+{verb}\s*\(", body, re.MULTILINE):
+                        verbs.add(verb.upper())
+                if verbs:
+                    verbs_by_class[class_name] = verbs
+        return verbs_by_class
 
     def _guess_handler(self, text: str) -> str:
         match = re.search(r"def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", text)

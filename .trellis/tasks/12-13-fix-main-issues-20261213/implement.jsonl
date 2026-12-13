@@ -1,0 +1,4 @@
+{"file": "repo_wiki/llm/config.py", "reason": "LLM defaults"}
+{"file": "repo_wiki/generator/composer.py", "reason": "reasoning max_tokens"}
+{"file": "repo_wiki/scanner/repository_scanner.py", "reason": "endpoints + doc_path"}
+{"file": "ci/scripts/decision.sh", "reason": "bc-free compare"}

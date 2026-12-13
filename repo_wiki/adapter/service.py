@@ -52,8 +52,15 @@ class AdapterService:
         }
 
         written: list[str] = []
+        skipped_existing: list[str] = []
+        preserve_on_self = self._self_repo_preserve_paths()
         for rel_path, content in files.items():
             target = self.root / rel_path
+            if rel_path in preserve_on_self and target.exists():
+                # Running against this tool's own checkout must not clobber tracked
+                # agent entrypoints (AGENTS.md, etc.).
+                skipped_existing.append(rel_path)
+                continue
             ensure_dir(target.parent)
             write_text(target, content)
             written.append(rel_path)
@@ -61,10 +68,31 @@ class AdapterService:
         missing_refs = [path for path in refs if not (self.root / path).exists()]
         return {
             "written_files": sorted(written),
+            "skipped_existing": sorted(skipped_existing),
             "reference_paths": refs,
             "missing_references": sorted(missing_refs),
             "valid": not missing_refs,
         }
+
+    def _is_self_tool_repo(self) -> bool:
+        """True when target root looks like the repo-wiki-agent source tree."""
+        return (self.root / "repo_wiki" / "adapter" / "service.py").is_file()
+
+    def _self_repo_preserve_paths(self) -> frozenset[str]:
+        if not self._is_self_tool_repo():
+            return frozenset()
+        return frozenset(
+            {
+                "AGENTS.md",
+                ".claude/CLAUDE.md",
+                ".claude/settings.json",
+                ".claude/skills/repo-wiki-navigation/SKILL.md",
+                ".opencode/opencode.json",
+                ".agents/skills/repo-wiki-navigation/SKILL.md",
+                ".codex/config.toml",
+                ".codex/hooks.json",
+            }
+        )
 
     def _collect_reference_paths(self) -> list[str]:
         module_index = read_yamlish(

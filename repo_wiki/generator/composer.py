@@ -738,6 +738,17 @@ class LLMPageComposer:
         resolved_name = str(getattr(self._provider, "name", "") or "").strip().lower()
         return config_provider in {"mock", "test"} or resolved_name in {"mock", "test"}
 
+    def _reasoning_output_token_floor(self) -> int:
+        """Minimum completion budget so reasoning models still emit visible content.
+
+        MiniMax-M3 (and similar) may spend thousands of tokens on hidden
+        ``reasoning_content``; a 4096 cap then finishes with empty ``content``.
+        """
+        model = str(self._llm_config.model or "").strip().lower().replace("_", "-")
+        if "minimax-m" in model or model.startswith("o1"):
+            return 16384
+        return 4096
+
     def _resolve_request_max_tokens(self) -> int:
         configured = self._llm_config.max_tokens
         provider_max = int(
@@ -752,9 +763,11 @@ class LLMPageComposer:
             return max(256, min(value, configured, provider_max))
         if self._use_compact_prompt() and self._uses_compact_mock_token_cap():
             return max(256, min(configured, 1400))
-        # Real providers: use configured llm.max_tokens, or at least 4096, still
-        # <= provider max. Compact prompt must not clamp these to 1400.
-        return max(256, min(max(configured, 4096), provider_max))
+        # Real providers: honor configured max_tokens, but never go below the
+        # reasoning-model floor (and never above provider max). Compact prompt
+        # must not clamp these to 1400.
+        floor = self._reasoning_output_token_floor()
+        return max(256, min(max(configured, floor), provider_max))
 
     def _normalize_markdown_response(self, content: str, title: str) -> str:
         """Ensure provider output is a readable Markdown page."""
