@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "Live MiniMax generate blocked by HTTP 429 after routing fix; offline gates green.",
+  "notes": "Accept round on be7186d+: item8 cross-checkout target-based guard; preflight OpenAI route + M3 probe budget; live Flask generate+verify recorded (WARN soft only; 4 fallback pages). Key via APP_LLM_MINIMAX_API_KEY only.",
   "meta": {}
 }

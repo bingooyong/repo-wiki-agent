@@ -37,8 +37,25 @@ REASON_CLIENT_INIT_FAILED = "LLM_CLIENT_INIT_FAILED"
 REASON_EMPTY_RESPONSE = "LLM_EMPTY_RESPONSE"
 
 PROBE_MAX_TOKENS = 8
+PROBE_REASONING_MAX_TOKENS = 256
 PROBE_TIMEOUT_CAP_SECONDS = 15.0
 PROBE_PROMPT = "ping"
+
+
+def probe_max_tokens_for(config: LLMProviderConfig) -> int:
+    """Completion budget for the credential probe.
+
+    Reasoning models (e.g. MiniMax-M3) may spend the entire tiny probe budget on
+    hidden reasoning and return empty content. Give them enough headroom while
+    keeping ordinary chat probes cheap. Non-reasoning models keep the fixed
+    PROBE_MAX_TOKENS=8 budget so the probe stays minimal.
+    """
+    model = str(config.model or "").strip().lower().replace("_", "-")
+    # Only known reasoning MiniMax generations — not MiniMax-M2.x chat models.
+    if model.startswith("minimax-m3") or model == "minimax-m3" or model.startswith("o1"):
+        return PROBE_REASONING_MAX_TOKENS
+    return PROBE_MAX_TOKENS
+
 
 #: Env vars httpx reads when ``trust_env`` is on. Names only — never values.
 PROXY_ENV_VARS = (
@@ -224,16 +241,30 @@ def default_base_url_for(config: LLMProviderConfig) -> str:
     return "https://api.openai.com/v1"
 
 
+def _uses_openai_compatible_minimax(config: LLMProviderConfig) -> bool:
+    """Mirror MinimaxProvider._uses_openai_compatible_api for the probe route."""
+    if uses_anthropic_compatible_api(config):
+        return False
+    if config.provider != "minimax":
+        return False
+    base = (config.base_url or "").rstrip("/")
+    if not base:
+        return True
+    return base.endswith("/v1") or base.endswith("/v1/")
+
+
 def probe_request_spec(config: LLMProviderConfig) -> tuple[str, dict[str, Any]]:
-    """Return ``(path, payload)`` matching the adapter that will serve real pages."""
+    """Return (path, payload) matching the adapter that will serve real pages."""
     payload: dict[str, Any] = {
         "model": config.model,
         "messages": [{"role": "user", "content": PROBE_PROMPT}],
-        "max_tokens": PROBE_MAX_TOKENS,
+        "max_tokens": probe_max_tokens_for(config),
         "temperature": 0.0,
     }
     if uses_anthropic_compatible_api(config):
         return "/v1/messages", payload
+    if config.provider == "minimax" and _uses_openai_compatible_minimax(config):
+        return "/chat/completions", payload
     if config.provider == "minimax":
         return "/text/chatcompletion_v2", payload
     return "/chat/completions", payload
@@ -566,7 +597,7 @@ def run_preflight(
             effective_provider=config.provider,
             message=(
                 f"LLM preflight OK: HTTP {status} from {_host_of(config)} with "
-                f"max_tokens={PROBE_MAX_TOKENS} probe (model={config.model})."
+                f"max_tokens={probe_max_tokens_for(config)} probe (model={config.model})."
             ),
             http_status=status,
             probe_attempted=True,

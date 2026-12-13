@@ -1,11 +1,9 @@
-"""Item 8: running init/index against the tool's own checkout must not rewrite tracked files."""
+"""Item 8: tool-checkout targets must keep tracked files even across installs."""
 
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-
-import pytest
 
 from repo_wiki.core.config import RepoWikiConfig
 from repo_wiki.orchestration.service import RepoWikiService
@@ -32,8 +30,8 @@ def _service(root: Path) -> RepoWikiService:
 
 
 def _copy_tool_checkout(dest: Path) -> Path:
+    """Materialize a committed tool tree as its own git checkout (no monkeypatch)."""
     dest.mkdir(parents=True)
-    # Use the committed tree, not the working tree, so local edits cannot hide rewrites.
     archive = subprocess.run(
         ["git", "-C", str(TOOL_ROOT), "archive", "HEAD"], check=True, capture_output=True
     ).stdout
@@ -54,25 +52,23 @@ def _make_target_repo(root: Path) -> Path:
     return root
 
 
-@pytest.fixture
-def fake_tool_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    checkout = _copy_tool_checkout(tmp_path / "tool")
-    # Treat the copy as the tool's own source checkout.
-    from repo_wiki.generator import io as gen_io
+def test_init_on_tool_copy_keeps_tracked_files_without_monkeypatch(tmp_path: Path) -> None:
+    """A separate tool checkout used as the target must keep tracked docs.
 
-    monkeypatch.setattr(gen_io, "tool_source_root", lambda: checkout.resolve(), raising=False)
-    return checkout
-
-
-def test_init_on_tool_own_checkout_keeps_tracked_files(fake_tool_checkout: Path) -> None:
-    _service(fake_tool_checkout).init()
-    status = _git(fake_tool_checkout, "status", "--porcelain", "--untracked-files=no")
+    The running package comes from TOOL_ROOT (editable install / pytest path).
+    The target is a different directory. Protection must not depend on swapping
+    tool_source_root via monkeypatch.
+    """
+    target = _copy_tool_checkout(tmp_path / "other-tool-copy")
+    _service(target).init()
+    status = _git(target, "status", "--porcelain", "--untracked-files=no")
     assert status.strip() == "", status
 
 
-def test_index_on_tool_own_checkout_keeps_tracked_files(fake_tool_checkout: Path) -> None:
-    _service(fake_tool_checkout).index()
-    status = _git(fake_tool_checkout, "status", "--porcelain", "--untracked-files=no")
+def test_index_on_tool_copy_keeps_tracked_files_without_monkeypatch(tmp_path: Path) -> None:
+    target = _copy_tool_checkout(tmp_path / "other-tool-copy")
+    _service(target).index()
+    status = _git(target, "status", "--porcelain", "--untracked-files=no")
     assert status.strip() == "", status
 
 

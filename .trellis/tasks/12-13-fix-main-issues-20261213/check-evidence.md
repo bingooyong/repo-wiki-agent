@@ -1,20 +1,29 @@
-# Check evidence (2026-12-13)
+# Check evidence (2026-12-13, PR #138 accept round)
 
 ## Offline
-- Morning regression tests: 9 passed
-- Full pytest: see pytest-final.log (no FAILED)
-- Flask sample endpoints: 3 (GET/POST/PUT add_resource)
-- Module doc_path mismatches: 0
-- decision.sh without bc rejects score 0.84
-- Self-repo adapter skips AGENTS.md; egg-info gitignored
-- Protected dirs porcelain hashes unchanged
+- ruff check .: All checks passed
+- ruff format --check .: 302 files already formatted
+- Full pytest: 2584 passed, 9 skipped, 0 failed (Asia/Taipei 2026-12-13)
+- Morning / item-8 / preflight probe regressions: green
+- Probe budget contract: non-reasoning (MiniMax-M2.7) max_tokens == 8 fixed; MiniMax-M3 >= 256
+- Preflight for api.minimaxi.com/v1 uses /chat/completions (not chatcompletion_v2)
+- Protected dirs not modified this round: repo-wiki-agent, repo-wiki-agentloop, repo-wiki-trellis, repo-wiki-go94, repo-wiki-main-20261213
 
-## Live MiniMax
-- Defaults resolve to MiniMax-M3 + https://api.minimaxi.com/v1 + timeout 180 + max_tokens 16384
-- Native path bug fixed: OpenAI-compatible base_url now posts /chat/completions (unit-tested)
-- Live probe: first call via old native path returned empty; OpenAI-compatible probe got HTTP 429
-- Per standing rule, stopped further MiniMax calls after 429
-- Full generate/verify on Flask sample NOT re-run live (rate limit)
+## Item 8 (cross-checkout)
+- Protection is target-based via find_tool_checkout_root (not tool_source_root monkeypatch)
+- Unit tests no longer monkeypatch tool_source_root
+- Strict repro (fixed package from SRC, target=selfcopy): BEFORE/AFTER init|index|generate tracked porcelain empty → CROSS_OK
+- CLI-like cwd=selfcopy with python -P + PYTHONPATH=SRC: CLI_CROSS_OK
+- Note: without -P, cwd shadows install and loads target's package; fix still required for editable install from another checkout
+
+## Live MiniMax (APP_LLM_MINIMAX_API_KEY only; key not logged; len=125)
+- holdout5-flask-api copy at /workspace/repo-wiki-pr138-accept-20261213-run/flask
+- preflight status=OK http_status=200 effective_provider=minimax
+- compose: pages=84 llm_calls=81 fallback_pages=4 provider_disabled_after_failures=false
+- Item 1 (empty body): content pages have real LLM prose (e.g. 项目概述 len=11180, API参考 len=18763); readiness_state=READY; llm_success_ratio=0.9524
+- Item 2 (timeout→template): 3 page timeouts (core-services-index, changelog, error-handling-status-codes) + 1 disconnect → 4 fallback pages (still template fallback on those)
+- Item 7 verify: grade=WARN status exit_code=0; hard_gate_failures=0; soft_gate_failures=1 (overview-prose-quality CONTENT_LIST_ONLY list_ratio=0.75>0.7); acceptance_blocked=false
+- No 429 / 401 / 2056 during this live run
 
 ## Item 9
-- repo_wiki.agent_loop still absent on main; did not merge agent-loop-handbook
+- Did not merge agent-loop-handbook
