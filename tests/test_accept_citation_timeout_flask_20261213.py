@@ -333,3 +333,61 @@ def test_self_checkout_protection_only_matches_tracked_existing_file(tmp_path: P
     io_module._TRACKED_CACHE[tmp_path] = frozenset({"README.md"})
     assert is_protected_self_checkout_file(tracked)
     assert not is_protected_self_checkout_file(tmp_path / "new.md")
+
+
+@pytest.mark.asyncio
+async def test_compose_non_transient_failure_returns_immediately() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    calls = 0
+
+    async def fail(_input_data):  # noqa: ANN001
+        nonlocal calls
+        calls += 1
+        raise ValueError("invalid prompt")
+
+    job = {"attempt_no": 1, "page": SimpleNamespace(page_id="p", title="T"), "input_data": object()}
+    result = await svc._compose_job_with_transient_retries(
+        job, compose_once=fail, page_timeout_seconds=1, max_transient_retries=2
+    )
+    assert result["status"] == "error"
+    assert "ValueError" in result["reason"]
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_compose_transient_failure_exhausts_retries() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    calls = 0
+
+    async def disconnect(_input_data):  # noqa: ANN001
+        nonlocal calls
+        calls += 1
+        raise ConnectionError("server disconnected")
+
+    job = {"attempt_no": 1, "page": SimpleNamespace(page_id="p", title="T"), "input_data": object()}
+    result = await svc._compose_job_with_transient_retries(
+        job, compose_once=disconnect, page_timeout_seconds=1, max_transient_retries=1
+    )
+    assert result["status"] == "error"
+    assert calls == 2
+    assert "ConnectionError" in result["reason"]
+
+
+def test_sanitize_accepts_file_uri_and_markdown_cite() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    content = "<cite>file:///tmp/src/app.py:1</cite> <cite>[app](file:///tmp/src/app.py#L1)</cite>"
+    assert svc._sanitize_invalid_repository_cites(content, None) == content
+
+
+def test_flask_surface_merge_adds_orphan_and_deduplicates() -> None:
+    from repo_wiki.scanner.multi_runtime_scanner_v3 import _with_full_repo_flask_surfaces
+
+    source = (
+        """class Item(Resource):\n    def get(self): pass\napi.add_resource(Item, '/items')\n"""
+    )
+    merged = _with_full_repo_flask_surfaces({}, [("routes.py", source)])
+    assert "routes.py" in merged
+    assert merged["routes.py"]["api_surfaces"][0]["method"] == "GET"
+    cached = {"routes.py": {"api_surfaces": merged["routes.py"]["api_surfaces"]}}
+    again = _with_full_repo_flask_surfaces(cached, [("routes.py", source)])
+    assert len(again["routes.py"]["api_surfaces"]) == 1
