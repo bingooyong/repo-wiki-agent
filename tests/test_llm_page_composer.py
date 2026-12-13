@@ -1189,6 +1189,76 @@ async def test_unknown_selection_rejects_with_actual_usage_and_rendered_request(
     assert output.tokens_used == 17
 
 
+def test_mixed_selections_resolve_every_reference_and_preserve_inline_literals(tmp_path):
+    import copy
+
+    composer = create_composer(workspace_root=tmp_path)
+    binding = _bound_api_input(tmp_path).evidence_binding
+    second = copy.deepcopy(binding.candidates[0])
+    second.span.file_path = "src/other.py"
+    second.span.span_text = "def check_config(): pass"
+    binding.candidates.append(second)
+    literal = "``a `<!-- source:S99 -->` <cite>S98</cite>``"
+    text = f"{literal} 第一处<cite>S1</cite>。<!-- source:S2 --> 第二处 <!-- source:S1 -->\r\n"
+    resolved = composer._resolve_source_marks(text + "<!-- source:S2 -->", binding)
+    assert resolved.splitlines()[0] == (
+        f"{literal} 第一处<cite>src/core/config.py:216-219</cite>。<cite>src/other.py:216-216</cite>"
+        " 第二处 <cite>src/core/config.py:216-219</cite>"
+    )
+    assert resolved.count("def open_config(") == resolved.count("def check_config(") == 1
+    assert resolved.count("<cite>src/other.py:216-216</cite>") == 2
+    for bad in ("<cite>S99</cite>", "<!-- source:S99 -->"):
+        with pytest.raises(ValueError, match="S99"):
+            composer._resolve_source_marks(f"{bad} 事实 <!-- source:S1 -->", binding)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "finish", "reason"),
+    [
+        ("<think>working</think>", "stop", "Empty"),
+        ("# 配置\n\n## 空章节", "stop", "Empty"),
+        ("配置文件可以在这里读取。", "length", "truncated"),
+        ("配置文件可以在这里读取。", "max_tokens", "truncated"),
+        ("配置文件可以在这里读取。\n~~~python\npass", "stop", "Unclosed"),
+        ("### 附录：端点清单（限量）\n\n读取配置文件。\n" * 20, "stop", "Repeated"),
+        ("配置入口检查路径，只有文件存在时才读取对应配置文件。\n\n" * 20, "stop", "Repeated"),
+        (
+            "\n".join(
+                f"重复输出的多段正文，第 {i % 3} 处将一直重复相同的操作。" for i in range(30)
+            ),
+            "stop",
+            "Repeated",
+        ),
+    ],
+    ids=["thinking", "headings", "length", "max-tokens", "fence", "heading-loop", "loop", "cycle"],
+)
+async def test_incomplete_or_looping_answers_fail_with_usage(
+    tmp_path, monkeypatch, body, finish, reason
+):
+    from repo_wiki.llm.models import ChatResponse
+
+    composer = create_composer(workspace_root=tmp_path)
+
+    async def answer(prompt, title):
+        return ChatResponse(
+            content=body, model="mock", finish_reason=finish, usage={"total_tokens": 30}
+        )
+
+    monkeypatch.setattr(composer, "_call_llm", answer)
+    output = await composer.compose_page(_bound_api_input(tmp_path))
+    assert output.rejected and reason in output.rejection_reason
+    assert output.tokens_used == 30
+
+
+def test_repeated_code_and_source_lines_do_not_trigger_prose_loop_rejection(tmp_path):
+    composer = create_composer(workspace_root=tmp_path)
+    text = "# 配置\n\n" + "这是读取配置的步骤。" * 15 + "\n````python\n"
+    text += "### 标题\n```\n" * 30 + "````\n"
+    text += "<cite>src/core/config.py:216-219</cite>\n" * 30
+    assert not composer.validate_output(text, _bound_api_input(tmp_path)).rejected
+
+
 def test_position_only_evidence_cannot_be_quoted(tmp_path):
     composer = create_composer(workspace_root=tmp_path)
     page_input = _bound_api_input(tmp_path)

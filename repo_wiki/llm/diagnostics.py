@@ -93,6 +93,10 @@ def run_llm_diagnostics(
 
         diagnostics["validations"].append(validation_entry)
 
+        if force_mock and reason == ValidationReason.MISSING_API_KEY.value:
+            diagnostics["warnings"].append("Mock mode is active. No live API key configured.")
+            continue
+
         # Track issues
         if reason in (
             ValidationReason.MISSING_PROVIDER.value,

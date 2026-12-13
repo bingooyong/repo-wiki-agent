@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,7 @@ from repo_wiki.prompts.skeleton import (
     ArticleSkeleton,
     build_skeleton,
 )
+from repo_wiki.verifier.markdown_quality import outside_fences
 
 # =============================================================================
 # COMPOSER CONTRACTS AND RESULTS
@@ -145,6 +147,7 @@ class ComposerOutput:
     model: str = "mock-gpt"
     low_confidence: bool = False
     uncertainty_reasons: list[str] = field(default_factory=list)
+    provider_failed: bool = False
 
 
 @dataclass
@@ -298,6 +301,40 @@ def _strip_leaked_think_dumps(content: str) -> str:
     return text
 
 
+_SOURCE_MARK = re.compile(
+    r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)"
+    r"|<!-- source:(?P<excerpt>S[0-9]+) -->|<cite>(?P<ref>S[0-9]+)</cite>"
+)
+
+
+def _markdown_issue(content: str) -> str | None:
+    """Detect incomplete responses and runaway generation outside source examples."""
+    headings: Counter[str] = Counter()
+    prose: Counter[str] = Counter()
+    try:
+        for _, line in outside_fences(content, require_closed=True):
+            text = re.sub(r"<cite>[^<]*</cite>", "", line).strip()
+            if not text or text.startswith(("<!--", "**章节来源**", "**图表来源**")):
+                continue
+            if text.startswith("#"):
+                headings[text] += 1
+            elif text != "LLM composer did not return content.":
+                prose[text] += 1
+    except ValueError as exc:
+        return str(exc)
+    if not prose:
+        return "Empty Markdown body"
+    # A model may alternate several paragraphs indefinitely. Ignore short labels and
+    # require the repeated lines to dominate the page before rejecting the response.
+    repeated = sum(count for text, count in prose.items() if count >= 8 and len(text) >= 20)
+    if repeated * 2 >= prose.total():
+        return "Repeated Markdown paragraphs"
+    most_frequent = max(headings.values(), default=0)
+    if most_frequent >= 8 and most_frequent * 2 >= headings.total():
+        return "Repeated Markdown heading"
+    return None
+
+
 class LLMPageComposer:
     """Composes Qoder-style Markdown articles from page plans and evidence.
 
@@ -380,8 +417,9 @@ class LLMPageComposer:
             completion_tokens = int(usage.get("completion_tokens", 0) or 0)
             total_tokens = int(usage.get("total_tokens", 0) or 0)
 
-            # Validate output
             try:
+                if response.finish_reason in {"length", "max_tokens", "content_filter"}:
+                    raise ValueError(f"Model response truncated ({response.finish_reason})")
                 response_content = self._resolve_source_marks(
                     response_content, input.evidence_binding
                 )
@@ -394,26 +432,10 @@ class LLMPageComposer:
                     tokens_used=prompt_tokens + completion_tokens,
                 )
             else:
-                validation_result = self._validate_output(response_content, input)
-            tokens_used = total_tokens or validation_result.tokens_used
-
-            if validation_result.rejected:
-                return ComposerOutput(
-                    page_id=page_id,
-                    markdown=response_content,
-                    citations_preserved=validation_result.citations_preserved,
-                    headings_preserved=validation_result.headings_preserved,
-                    evidence_count=validation_result.evidence_count,
-                    rejected=True,
-                    rejection_reason=validation_result.rejection_reason,
-                    tokens_used=tokens_used,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    provider=self.provider_name,
-                    model=self.model_name,
-                    low_confidence=validation_result.low_confidence,
-                    uncertainty_reasons=validation_result.uncertainty_reasons,
-                )
+                validation_result = self.validate_output(response_content, input)
+            tokens_used = (
+                total_tokens or (prompt_tokens + completion_tokens) or validation_result.tokens_used
+            )
 
             return ComposerOutput(
                 page_id=page_id,
@@ -421,8 +443,8 @@ class LLMPageComposer:
                 citations_preserved=validation_result.citations_preserved,
                 headings_preserved=validation_result.headings_preserved,
                 evidence_count=validation_result.evidence_count,
-                rejected=False,
-                rejection_reason=None,
+                rejected=validation_result.rejected,
+                rejection_reason=validation_result.rejection_reason,
                 tokens_used=tokens_used,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
@@ -441,6 +463,7 @@ class LLMPageComposer:
                 evidence_count=0,
                 rejected=True,
                 rejection_reason=f"Composition error: {e}",
+                provider_failed=True,
                 tokens_used=0,
                 provider=self.provider_name,
                 model=self.model_name,
@@ -534,62 +557,31 @@ class LLMPageComposer:
         """Expand only the author's explicit selections, outside literal code."""
         if "<!-- source:" not in markdown and not re.search(r"<cite>S[0-9]+</cite>", markdown):
             return markdown
-        from repo_wiki.verifier.markdown_quality import outside_fences
-
         sources = _source_excerpts(binding)
-        inserted = set()
+        inserted: set[str] = set()
         lines = markdown.splitlines(keepends=True)
+        blocks: list[str] = []
 
         def cite(match: re.Match[str]) -> str:
-            key = match[1]
+            if match["ticks"]:
+                return match[0]
+            key = match["excerpt"] or match["ref"]
             if key not in sources:
-                raise ValueError(f"Unknown bound citation {key}")
+                kind = "source excerpt" if match["excerpt"] else "citation"
+                raise ValueError(f"Unknown bound {kind} {key}")
             if not sources[key].block:
                 raise ValueError(f"No source text for {key}")
+            if match["excerpt"] and key not in inserted:
+                blocks.append(sources[key].block)
+                inserted.add(key)
             return f"<cite>{sources[key].citation}</cite>"
 
         for number, line in outside_fences(markdown):
-            marker = re.fullmatch(r"<!-- source:(S[0-9]+) -->", line.strip())
-            if marker:
-                key = marker[1]
-                if key not in sources:
-                    raise ValueError(f"Unknown bound source excerpt {key}")
-                source = sources[key]
-                if not source.block:
-                    raise ValueError(f"No source text for {key}")
-                citation_line = f"<cite>{source.citation}</cite>\n"
-                if key in inserted:
-                    lines[number - 1] = citation_line
-                else:
-                    lines[number - 1] = f"{citation_line}\n{source.block}\n"
-                    inserted.add(key)
-                continue
-
+            blocks.clear()
             line_content = line.rstrip("\r\n")
             line_ending = line[len(line_content) :]
-            inline_marker = re.search(r"[ \t]*<!-- source:(S[0-9]+) -->[ \t]*$", line_content)
-            if inline_marker:
-                key = inline_marker[1]
-                if key not in sources:
-                    raise ValueError(f"Unknown bound source excerpt {key}")
-                source = sources[key]
-                if not source.block:
-                    raise ValueError(f"No source text for {key}")
-                claim = line_content[: inline_marker.start()].rstrip()
-                separator = " " if claim else ""
-                resolved_line = f"{claim}{separator}<cite>{source.citation}</cite>"
-                if key not in inserted:
-                    resolved_line += f"\n\n{source.block}"
-                    inserted.add(key)
-                lines[number - 1] = f"{resolved_line}{line_ending}"
-                continue
-
-            # A literal inline-code example may contain the citation syntax itself.
-            chunks = re.split(r"(`+[^`]*`+)", line)
-            lines[number - 1] = "".join(
-                re.sub(r"<cite>(S[0-9]+)</cite>", cite, chunk) if i % 2 == 0 else chunk
-                for i, chunk in enumerate(chunks)
-            )
+            resolved = _SOURCE_MARK.sub(cite, line_content)
+            lines[number - 1] = "\n\n".join([resolved, *blocks]) + line_ending
         return "".join(lines)
 
     def _use_compact_prompt(self) -> bool:
@@ -620,7 +612,7 @@ class LLMPageComposer:
                 "\nAPI 页面附加要求：\n"
                 "- 正文必须 prose-first，禁止把端点清单作为主体。\n"
                 "- 端点表格只能放在附录且需限量（只列关键端点）。\n"
-                "- 每个关键结论必须配 `<cite>`；证据不足时必须显式写「待确认」。\n"
+                "- 每个关键结论末尾紧跟对应的来源标记，证据不足时写「待确认」。\n"
             )
 
         return f"""请基于源码证据生成一篇中文 Repo Wiki Markdown 页面。
@@ -796,7 +788,7 @@ class LLMPageComposer:
         """Ensure provider output is a readable Markdown page."""
         stripped = _strip_leaked_think_dumps(content).strip()
         if not stripped:
-            return f"# {title}\n\nLLM composer did not return content."
+            return ""
         if not stripped.startswith("#"):
             stripped = f"# {title}\n\n{stripped}"
         return normalize_citation_markup(stripped, self.workspace_root)
@@ -824,7 +816,7 @@ class LLMPageComposer:
     def call_count(self) -> int:
         return int(getattr(self._provider, "call_count", 0) or 0)
 
-    def _validate_output(
+    def validate_output(
         self,
         content: str,
         input: ComposerInput,
@@ -864,7 +856,12 @@ class LLMPageComposer:
 
         # Check prose minimum only for substantial content
         # Skip this check for short content (may be from mock providers in tests)
-        if len(content) > 150 and self._count_prose_chars(content) < 100:
+        result.rejection_reason = _markdown_issue(content)
+        if (
+            not result.rejection_reason
+            and len(content) > 150
+            and self._count_prose_chars(content) < 100
+        ):
             result.rejection_reason = "Insufficient prose content"
 
         if (

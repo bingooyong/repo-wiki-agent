@@ -411,8 +411,8 @@ class TestComputeComposerInputHash:
             context=sample_context,
         )
 
-        previous_hash = compute_composer_input_hash(page_input, composer_version="4")
-        current_hash = compute_composer_input_hash(page_input, composer_version="5")
+        previous_hash = compute_composer_input_hash(page_input, composer_version="5")
+        current_hash = compute_composer_input_hash(page_input)
 
         assert previous_hash != current_hash
 
@@ -721,8 +721,7 @@ class TestComposerCache:
         assert stats.skipped_pages == 1
         assert stats.regenerated_pages == 1
 
-    def test_qoder_like_service_records_real_cache_hit_and_store_observations(self, tmp_path: Path):
-        """Service qoder-like cache helpers should expose skip/regeneration counters."""
+    def test_qoder_like_store_records_regeneration_without_counting_a_skip(self, tmp_path: Path):
         cfg = RepoWikiConfig()
         cfg.project.root = str(tmp_path)
         service = RepoWikiService(cfg)
@@ -738,14 +737,14 @@ class TestComposerCache:
             doc_type="overview",
             cost_usd=0.0,
         )
-        cached = service._observe_composer_cache_hit(cache, "page1", "hash1")
+        cached = cache.get("page1", "hash1")
 
         assert cached is not None
         assert cached.output_markdown == "# Page 1"
         stats = cache.stats()
         assert stats.cache_hits == 1
         assert stats.cache_misses == 0
-        assert stats.skipped_pages == 1
+        assert stats.skipped_pages == 0
         assert stats.regenerated_pages == 1
 
     def test_cached_composer_mixin_records_real_hit_miss_and_store_observations(

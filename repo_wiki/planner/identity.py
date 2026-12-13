@@ -31,6 +31,7 @@ _GENERIC_README_TITLES = frozenset({"readme", "overview", "index", "documentatio
 _RST_DECORATION_RE = re.compile(r"^[=\-`:.'\"~^_*+#]{3,}$")
 _RST_FIELD_LIST_RE = re.compile(r"^:[a-zA-Z][-a-zA-Z0-9_]*:")
 _RST_SUBSTITUTION_LINE_RE = re.compile(r"^(\|[^|]+\|\s*)+$")
+_MARKDOWN_BADGE = re.compile(r"\[?!\[[^\]]*\](?:\([^)]*\)|\[[^\]]*\])(?:\]\([^)]*\)|\]\[[^\]]*\])?")
 _PYPROJECT_STRING_FIELD_RE = re.compile(
     r'^\s*(name|version|description)\s*=\s*"([^"]+)"', re.MULTILINE
 )
@@ -114,7 +115,9 @@ def _readme_title_and_description(root: Path) -> tuple[str | None, str | None]:
 def _parse_readme_identity(content: str) -> tuple[str | None, str | None]:
     substantial: list[str] = []
     for line in content.splitlines():
-        stripped = line.strip()
+        stripped = _MARKDOWN_BADGE.sub("", line).strip()
+        if len(substantial) >= 2 and (not stripped or stripped.startswith("#")):
+            break
         if _is_rst_noise_line(stripped):
             continue
         if stripped.startswith("#"):

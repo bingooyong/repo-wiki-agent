@@ -35,7 +35,7 @@ from repo_wiki.generator.composer import (
 )
 from repo_wiki.planner.schema import WikiPagePlan
 
-COMPOSER_VERSION = "5"
+COMPOSER_VERSION = "6"
 
 
 def _now_iso() -> str:

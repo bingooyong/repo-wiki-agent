@@ -1345,6 +1345,8 @@ class RepoWikiService:
     ) -> dict[str, Any]:
         from repo_wiki.generator.composer import (
             ComposerContext,
+            ComposerOutput,
+            ValidationResult,
             build_composer_input,
             create_composer,
         )
@@ -1490,12 +1492,12 @@ class RepoWikiService:
             output = result["output"]
             actual_tokens += output.tokens_used
 
+            if output.provider_failed:
+                note_provider_failure()
+            else:
+                # A page-local content rejection still ends a run of provider failures.
+                provider_failure_count = 0
             if output.rejected:
-                # Quality rejects after a successful HTTP 200 are page-local
-                # fallbacks, not provider outages. R10: 3× Insufficient prose
-                # must not consume the #49 circuit-break budget.
-                if output.rejection_reason != "Insufficient prose content":
-                    note_provider_failure()
                 write_fallback(
                     page,
                     binding,
@@ -1504,7 +1506,27 @@ class RepoWikiService:
                 )
                 return
 
-            provider_failure_count = 0
+            record_page(page, binding, page_idx, output.markdown, output)
+            self._store_composer_cache_page(
+                cache,
+                page_id=page.page_id,
+                input_hash=job["input_hash"],
+                output_markdown=output.markdown,
+                tokens_used=output.tokens_used,
+                model_name=llm_config.model,
+                doc_type=page.category.value,
+                cost_usd=estimate_cost_from_tokens(output.tokens_used, llm_config.model),
+            )
+
+        def record_page(
+            page: Any,
+            binding: Any,
+            page_idx: int,
+            markdown: str,
+            output: ComposerOutput | ValidationResult,
+            *,
+            cache_hit: bool = False,
+        ) -> None:
             if not (output.citations_preserved and output.headings_preserved):
                 quality_warnings.append(
                     {
@@ -1516,20 +1538,10 @@ class RepoWikiService:
                 )
             enriched = self._enforce_qoder_page_contract(
                 page=page,
-                markdown=output.markdown,
+                markdown=markdown,
                 binding=binding,
                 add_mermaid=_should_add_mermaid(page_idx, page),
                 composition_context=context,
-            )
-            self._store_composer_cache_page(
-                cache,
-                page_id=page.page_id,
-                input_hash=job["input_hash"],
-                output_markdown=output.markdown,
-                tokens_used=output.tokens_used,
-                model_name=llm_config.model,
-                doc_type=page.category.value,
-                cost_usd=estimate_cost_from_tokens(output.tokens_used, llm_config.model),
             )
             page_results[page_idx] = (page.output_path, enriched)
             if llm_summary.get("mode") == "real":
@@ -1538,7 +1550,7 @@ class RepoWikiService:
                 effective_mode = "mock"
             else:
                 effective_mode = "rule"
-            reasons = []
+            reasons = ["cache_hit"] if cache_hit else []
             if llm_summary.get("mode") == "mock":
                 reasons.append(f"mock_llm:{llm_summary.get('mock_reason') or 'forced'}")
             page_metadata_by_idx[page_idx] = {
@@ -1589,32 +1601,17 @@ class RepoWikiService:
             )
             estimated_tokens += page.estimated_tokens or 1000
 
-            cached = self._observe_composer_cache_hit(cache, page.page_id, input_hash)
+            cached = cache.get(page.page_id, input_hash)
             if cached and cached.output_markdown:
-                cache_hits += 1
-                info(f"compose cache hit page_id={page.page_id} title={page.title}")
-                cached_markdown = self._enforce_qoder_page_contract(
-                    page=page,
-                    markdown=cached.output_markdown,
-                    binding=binding,
-                    add_mermaid=(
-                        page_idx < target_mermaid_pages or self._page_requires_hard_mermaid(page)
-                    ),
-                    composition_context=context,
-                )
-                page_results[page_idx] = (page.output_path, cached_markdown)
-                page_metadata_by_idx[page_idx] = {
-                    "page_id": page.page_id,
-                    "source_path": page.output_path,
-                    "generation_mode": "mock" if llm_summary.get("mode") == "mock" else "llm",
-                    "rejection_reason": None,
-                    "quality_state": "PASS",
-                    "evidence_count": int(getattr(binding, "bound_count", 0) or 0),
-                    "reasons": ["cache_hit"],
-                    "low_confidence": bool(getattr(binding, "insufficient_evidence", False)),
-                    "uncertainty_reasons": [],
-                }
-                continue
+                validation = composer.validate_output(cached.output_markdown, input_data)
+                if not validation.rejected:
+                    cache_hits += 1
+                    cache.record_skipped_page()
+                    info(f"compose cache hit page_id={page.page_id} title={page.title}")
+                    record_page(
+                        page, binding, page_idx, cached.output_markdown, validation, cache_hit=True
+                    )
+                    continue
 
             cache_misses += 1
             compose_jobs.append(
@@ -1748,12 +1745,6 @@ class RepoWikiService:
             "regenerated_pages": cache_stats.regenerated_pages,
             "llm": llm_summary,
         }
-
-    def _observe_composer_cache_hit(self, cache: Any, page_id: str, input_hash: str) -> Any | None:
-        cached = cache.get(page_id, input_hash)
-        if cached and cached.output_markdown:
-            cache.record_skipped_page()
-        return cached
 
     def _store_composer_cache_page(
         self,
