@@ -276,3 +276,60 @@ def test_flask_restful_surfaces_include_converter_paths() -> None:
     surfaces = _extract_flask_api_surfaces([("src/routes/user.py", FLASK_USER_RESOURCE)])
     keys = {(s["method"], s["path"]) for s in surfaces}
     assert ("GET", "/user/<string:last_name>/<string:first_name>") in keys
+
+
+def test_fallback_binding_matches_existing_span() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    page = SimpleNamespace(page_id="manage", title="Manage", source_requirements=None)
+    span = SimpleNamespace(file_path="app/manage.py", id=7)
+    candidates = svc._fallback_candidates_from_repo_files(page, [span])
+    assert len(candidates) == 1
+    assert candidates[0].evidence_id == 7
+    assert candidates[0].match_signals == ["repo_file_fallback"]
+
+
+def test_fallback_binding_synthesizes_source_file(tmp_path: Path) -> None:
+    (tmp_path / "config.py").write_text("DEBUG = True\n", encoding="utf-8")
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": str(tmp_path)}}))
+    page = SimpleNamespace(page_id="config", title="Config", source_requirements=None)
+    candidates = svc._fallback_candidates_from_repo_files(page, [])
+    assert len(candidates) == 1
+    assert candidates[0].span.file_path == "config.py"
+    assert candidates[0].span.line_end == 1
+
+
+def test_fallback_binding_ignores_index_without_tokens() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    page = SimpleNamespace(page_id="index", title="Overview", source_requirements=None)
+    assert svc._fallback_candidates_from_repo_files(page, []) == []
+
+
+def test_source_spans_emit_module_span_for_script() -> None:
+    span = _extract_python(Path("config.py"), "# settings\nDEBUG = True\n")
+    assert len(span) == 1
+    assert span[0].symbol == "config"
+    assert span[0].line_start == 2
+    assert span[0].is_valid()
+
+
+def test_flask_restful_surfaces_include_all_declared_verbs() -> None:
+    from repo_wiki.scanner.multi_runtime_scanner_v3 import _extract_flask_api_surfaces
+
+    surfaces = _extract_flask_api_surfaces([("routes.py", FLASK_USER_RESOURCE)])
+    methods = {surface["method"] for surface in surfaces}
+    assert {"GET", "POST", "PUT"}.issubset(methods)
+
+
+def test_self_checkout_protection_only_matches_tracked_existing_file(tmp_path: Path) -> None:
+    from repo_wiki.generator.io import is_protected_self_checkout_file
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "repo_wiki/generator").mkdir(parents=True)
+    (tmp_path / "repo_wiki/generator/io.py").write_text("", encoding="utf-8")
+    tracked = tmp_path / "README.md"
+    tracked.write_text("old\n", encoding="utf-8")
+    import repo_wiki.generator.io as io_module
+
+    io_module._TRACKED_CACHE[tmp_path] = frozenset({"README.md"})
+    assert is_protected_self_checkout_file(tracked)
+    assert not is_protected_self_checkout_file(tmp_path / "new.md")
