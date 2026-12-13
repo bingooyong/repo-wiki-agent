@@ -9,10 +9,10 @@ Phase 17 Reference: docs/phases/Phase_17_Evidence_Integrity_and_CI_Gate_Repair.m
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
-import yaml
 
 # Get repo root (parent of tests/)
 REPO_ROOT = Path(__file__).parent.parent
@@ -330,40 +330,8 @@ class TestPythonPackagingDiscovery:
 
     def test_package_discovery_only_includes_repo_wiki(self) -> None:
         """Package discovery should only include repo_wiki, exclude others."""
-        pyproject_path = REPO_ROOT / "pyproject.toml"
-
-        if not pyproject_path.exists():
-            pytest.skip("pyproject.toml not found")
-
-        content = pyproject_path.read_text(encoding="utf-8")
-
-        # Parse toml to check package config
-        try:
-            toml_dict = yaml.safe_load(content)
-        except Exception:
-            pytest.skip("Could not parse pyproject.toml")
-
-        packages = toml_dict.get("tool", {}).get("setuptools", {}).get("packages", {})
-
-        if "find" in packages:
-            find_config = packages["find"]
-
-            # Should have include for repo_wiki
-            if "include" in find_config:
-                includes = find_config["include"]
-                assert any("repo_wiki" in inc for inc in includes), (
-                    "Package discovery should include repo_wiki"
-                )
-
-            # Should exclude ai, templates, extensions, scripts, tests, ci, docs
-            if "exclude" in find_config:
-                excludes = find_config["exclude"]
-                assert any("ai*" in exc for exc in excludes), (
-                    "Package discovery should exclude ai directory"
-                )
-                assert any("templates*" in exc for exc in excludes), (
-                    "Package discovery should exclude templates directory"
-                )
-                assert any("extensions*" in exc for exc in excludes), (
-                    "Package discovery should exclude extensions directory"
-                )
+        with (REPO_ROOT / "pyproject.toml").open("rb") as stream:
+            project = tomllib.load(stream)
+        discovery = project["tool"]["setuptools"]["packages"]["find"]
+        assert discovery["include"] == ["repo_wiki*"]
+        assert {"ai*", "templates*", "extensions*"}.issubset(discovery["exclude"])

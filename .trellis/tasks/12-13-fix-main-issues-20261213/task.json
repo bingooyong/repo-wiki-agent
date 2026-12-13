@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "R2 本地诊断完整生成 77 页，使用旧提交 ed17b34，strict 有 10 项 HARD 失败，compare 为 NOT_READY，publish 因高幻觉风险退出 2。当前来源标记与 MiniMax 诊断修复在 PR #140。全量离线测试 2664 passed、1 skipped。新提交真实生成、人工复核和 READY 门禁仍未完成。",
+  "notes": "R2 本地诊断完整生成 77 页，使用旧提交 ed17b34，strict 有 10 项 HARD 失败，compare 为 NOT_READY，publish 因高幻觉风险退出 2。当前来源标记与 MiniMax 诊断修复在 PR #140。全量离线测试 2664 passed、1 skipped。新提交真实生成、人工复核和 READY 门禁仍未完成。\n2026-12-14 PR #140 已合并为 7f533ba。修复版两页 Flask 样例冷、热调用分别为 1 和 0，均有 1 页回退。原云端样例和轮换后的 MiniMax 运行凭据仍待提供。",
   "meta": {}
 }

@@ -269,6 +269,15 @@ def test_parse_readme_skips_empty_hash_and_uses_heading_only_title() -> None:
     assert description is None
 
 
+def test_identity_excludes_markdown_badge_rows_and_preserves_wrapped_intro() -> None:
+    badge = "[![CI](https://img.example/ci.svg)](https://example/build)"
+    title, description = _parse_readme_identity(
+        f"{badge}\n# Wiki {badge}\n\nRead a repository\nand build a wiki.\n\n{badge}\n## Install\n"
+    )
+    assert title == "Wiki"
+    assert description == "Read a repository and build a wiki."
+
+
 def test_identity_falls_back_when_readme_sentence_is_inline_rst_junk(tmp_path: Path) -> None:
     (tmp_path / "README.rst").write_text(
         "See the badge :target: https://example.com for status.\n",

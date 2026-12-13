@@ -763,3 +763,63 @@ async def test_empty_binding_never_promotes_unverified_prose_or_spends_budget(
     assert "待确认" in result["pages"][0][1]
     assert result["llm"]["llm_success_ratio"] == 0
     assert result["llm"]["provider_failure_count"] == provider.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_cached_pages_retain_quality_and_reject_invalid_entries(
+    compose_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from repo_wiki.generator.composer_cache import ComposerCache
+
+    service = _service(compose_env)
+    provider = HealthyLLMProvider()
+    _install_provider(monkeypatch, service, provider)
+    plan = _plan(1)
+
+    async def compose():
+        return await service._compose_qoder_like_pages(
+            plan=plan, evidence_bindings={}, snapshot=_snapshot(compose_env), output_dir=compose_env
+        )
+
+    cold = await compose()
+    warm = await compose()
+    assert provider.call_count == 1
+    assert warm["llm"]["llm_call_count"] == warm["llm"]["actual_tokens"] == 0
+    assert warm["cache_hits"] == warm["skipped_pages"] == cold["regenerated_pages"] == 1
+    assert warm["quality_warnings"] == cold["quality_warnings"] != []
+    assert cold["page_metadata"][0]["low_confidence"] is True
+    assert cold["page_metadata"][0]["uncertainty_reasons"][0].startswith("NO_EVIDENCE_BINDING")
+    assert warm["page_metadata"] == [dict(cold["page_metadata"][0], reasons=["cache_hit"])]
+
+    cache = ComposerCache(Path(cold["llm"]["composer_cache_path"]))
+    record = cache.get(plan.pages[0].page_id)
+    assert record is not None
+    cache.put(record.page_id, record.input_hash, INSUFFICIENT_PROSE_MARKDOWN, tokens_used=100)
+    repaired = await compose()
+    assert repaired["cache_hits"] == repaired["skipped_pages"] == 0
+    assert repaired["cache_misses"] == repaired["regenerated_pages"] == 1
+    assert repaired["pages"] == cold["pages"]
+    assert provider.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_invalid_source_selections_are_page_local_rejections(
+    compose_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class BadSources(HealthyLLMProvider):
+        async def chat(self, request: ChatRequest) -> ChatResponse:
+            response = await super().chat(request)
+            if self.call_count <= MAX_FAILURES:
+                return ChatResponse(content="# Sample\n错误引用 <cite>S99</cite>", model="mock-gpt")
+            return response
+
+    provider = BadSources()
+    service = _service(compose_env)
+    _install_provider(monkeypatch, service, provider)
+    result = await service._compose_qoder_like_pages(
+        plan=_plan(), evidence_bindings={}, snapshot=_snapshot(compose_env), output_dir=compose_env
+    )
+    assert provider.call_count == PAGE_COUNT
+    assert result["llm"]["provider_failure_count"] == 0
+    assert result["llm"]["fallback_page_count"] == MAX_FAILURES
+    assert result["llm"]["provider_disabled_after_failures"] is False

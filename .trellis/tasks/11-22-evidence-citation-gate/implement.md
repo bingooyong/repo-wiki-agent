@@ -12,7 +12,7 @@
 8. [x] parity 新增三个粒度 MAJOR 指标；compare 报告展示粒度列。
 9. [x] 测试 `tests/test_citation_granularity_gate.py`：渲染形式、章节/图表来源、待确认保守性、scratch 判负、越界锚点判负、粒度阈值、manifest 字段、parity 粒度指标；负例 run NOT_READY。
 10. [ ] 本仓真实 LLM run（临时环境变量凭据；若 key 已轮换失效则 preflight 快速失败并报告阻塞）验证：line_anchor_coverage ≥0.9、章节/图表来源覆盖、cite 目标 100% 有效、无 scratch 引用。
-11. [ ] ai-testing 只读基线对比（不生成）：用 registry 基线指标核对我们的粒度指标口径一致。
+11. [x] ai-testing 只读基线复核。2026-12-14 对 70 页实算带行锚页 69/70，与 registry 的 0.9857 一致。按章节计算为 574/810，图表为 538/556。见[两仓对比](../../../docs/eval/2026-12-14-local-acceptance.md)。
 12. [x] 幻觉风险摘要 + 发布门禁（PRD 验收第 4 条）：新增 `repo_wiki/orchestration/hallucination_risk.py`
     （`classify_hallucination_risk()` 唯一规则源、`build_quality_summary()` 聚合、`release_risk_decision()` 发布判定）；
     composer `low_confidence`/`uncertainty_reasons` 落入 `page_metadata` 与 `page_registry`；

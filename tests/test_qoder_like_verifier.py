@@ -777,6 +777,18 @@ graph LR
         result = QoderLikeVerifierService(tmp_path, strict=True).verify(ci=True)
         assert "QODER_UNRESOLVED_FACT_CONFLICT" in result.get("hard_gate_codes", [])
 
+    def test_conflict_summary_and_rows_are_counted_once(self, tmp_path):
+        service = QoderLikeVerifierService(tmp_path, strict=True)
+        payload = {
+            "summary": {"deferred_count": 1, "flagged_count": 2},
+            "deferred_items": [{"id": "c1"}],
+            "flagged_items": [{"id": "c2"}, {"id": "c3"}],
+        }
+        assert service._count_unresolved_conflicts(payload) == 3
+        payload["summary"]["flagged_count"] = 0
+        payload["deferred_items"] = []
+        assert service._count_unresolved_conflicts(payload) == 3
+
     def test_critical_false_api_claim_against_inventory_fails(self, tmp_path):
         self._write_release_candidate(tmp_path)
         page = tmp_path / "repowiki" / "zh" / "content" / "项目概述" / "00-overview.md"

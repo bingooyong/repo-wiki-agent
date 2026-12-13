@@ -12,11 +12,11 @@
   "assignee": "bingooyong",
   "createdAt": "2026-11-22",
   "completedAt": null,
-  "branch": "task/11-22-evidence-citation-gate",
+  "branch": "integrate/trellis-qoder-plus-20261212",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
-  "pr_url": null,
+  "commit": "b192936",
+  "pr_url": "https://github.com/bingooyong/repo-wiki-agent/pull/136",
   "subtasks": [],
   "children": [],
   "parent": "11-22-qoder-plus-roadmap",
@@ -29,6 +29,6 @@
     "repo_wiki/orchestration/content_layout_writer.py",
     "repo_wiki/verifier/markdown_quality.py"
   ],
-  "notes": "2026-12-06 本地代码与交接收尾。Composer 已集成为 e8e9b82，基线 be30f98 上 363 项定向测试通过。R3 严格复验仍为 NOT_READY，真实候选恢复、人工复核与 READY 发布待完成。交接见 docs/handoffs/repo-wiki-2026-12-06-composer-closeout-handoff.md。",
+  "notes": "2026-12-06 本地代码与交接收尾。Composer 已集成为 e8e9b82，基线 be30f98 上 363 项定向测试通过。R3 严格复验仍为 NOT_READY，真实候选恢复、人工复核与 READY 发布待完成。交接见 docs/handoffs/repo-wiki-2026-12-06-composer-closeout-handoff.md。\n2026-12-14 本仓完整候选的行数中位数为 141。临时副本重排后 6 处失效链接均已解析，两仓完整 strict 和内容抽查仍待验收。",
   "meta": {}
 }

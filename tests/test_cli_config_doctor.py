@@ -72,6 +72,19 @@ def _fake_secret() -> str:
 class TestConfigCommandCI:
     """Regression tests for machine-readable CLI config diagnostics."""
 
+    def test_explicit_mock_needs_no_live_key_and_skips_probe(self, tmp_path, monkeypatch):
+        _clear_llm_env(monkeypatch)
+        monkeypatch.chdir(tmp_path)
+        config = tmp_path / "repo-wiki.yaml"
+        config.write_text("project:\n  root: .\nllm:\n  force_mock_llm: true\n", encoding="utf-8")
+        result = runner.invoke(app, ["config", "--ci", "--config", str(config), "--probe"])
+        data = json.loads(result.output)
+        assert result.exit_code == 0
+        assert not data["api_key_present"] and not data["issues"]
+        assert data["preflight_status"] == "skipped_mock"
+        assert data["effective_provider"] == "mock"
+        assert data["preflight"]["probe_attempted"] is False
+
     def test_ci_outputs_parseable_json_on_missing_key_failure(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

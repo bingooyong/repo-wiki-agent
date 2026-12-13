@@ -13,13 +13,14 @@ from repo_wiki.verifier.markdown_quality import prose_counts
 from repo_wiki.verifier.qoder_strict_verifier import QoderLikeVerifierService
 
 
-def writer(root: Path, plan=None) -> ContentLayoutWriter:
+def writer(root: Path, plan=None, source_root=None) -> ContentLayoutWriter:
     return ContentLayoutWriter(
         EvalOutputProfile(
             name="qoder-like", root=str(root), create_subdirs=True, content_subdir="content"
         ),
         "run",
         plan=plan,
+        source_root=source_root,
     )
 
 
@@ -96,6 +97,49 @@ def test_title_collision_and_links_are_stable_across_order(tmp_path):
     assert all(not Path(name).stem.endswith("-2") for name in mapping.values())
     assert quote(Path(mapping[b]).name) in (output.content_dir / mapping[a]).read_text()
     assert QoderLikeVerifierService(output.content_dir)._check_qoder_file_refs().status == "PASS"
+
+
+def test_relative_links_copied_from_cited_docs_follow_published_pages(tmp_path):
+    root = tmp_path / "repo"
+    (root / "docs/operations").mkdir(parents=True)
+    (root / "README.md").write_text("# Project\n")
+    (root / "docs/configuration.md").write_text("# Configuration\n")
+    links = "[项目 README](../../README.md) 和 [`docs/configuration.md`](../configuration.md)"
+    (root / "docs/operations/guide.md").write_text(links)
+    config = RepoWikiConfig.model_validate({"project": {"root": str(root)}})
+    plan = RepoWikiService(config)._build_qoder_like_page_plan(RepositoryScanner(config).scan())
+    output = writer(tmp_path, plan, source_root=root)
+    guide = plan.page_by_id("debug-guide").output_path
+    readme = plan.page_by_id("readme").output_path
+    configuration = plan.page_by_id("configuration").output_path
+    body = (
+        f"# 调试指南\n{links}\n<cite>docs/operations/guide.md:1</cite>\n"
+        "[配置][config]\n\n[config]: ../configuration.md?view=1#install\n"
+    )
+    pages = [(guide, body), (readme, "# 自述文件\n"), (configuration, "# 配置指南\n")]
+    _, stats = output.write_markdown_pages(pages)
+    paths = {row["source_path"]: row["relative_path"] for row in stats["path_mappings"]}
+    rendered = (output.content_dir / paths[guide]).read_text()
+    assert f"[项目 README](../{quote(paths[readme])})" in rendered
+    assert f"[`docs/configuration.md`](../{quote(paths[configuration])})" in rendered
+    assert f"[config]: ../{quote(paths[configuration])}?view=1#install" in rendered
+    assert "file://" not in rendered
+    assert QoderLikeVerifierService(output.content_dir)._check_qoder_file_refs().status == "PASS"
+
+    # A missing destination or multiple possible document roots must stay visible to strict.
+    (root / "docs/extra/operations").mkdir(parents=True)
+    (root / "docs/extra/operations/guide.md").write_text(links)
+    (root / "docs/extra/configuration.md").touch()
+    ambiguous = body + "<cite>docs/extra/operations/guide.md:1</cite>\n"
+    output.write_markdown_pages([(guide, ambiguous), (configuration, "# 配置指南\n")])
+    assert links in (output.content_dir / paths[guide]).read_text()
+    assert QoderLikeVerifierService(output.content_dir)._check_qoder_file_refs().status == "FAIL"
+
+    # Multiple generated pages pointing at one source must not resolve by plan order.
+    duplicate = plan.page_by_id("quick-start")
+    duplicate.source_requirements.files = ["README.md"]
+    output.write_markdown_pages([*pages, (duplicate.output_path, "# 快速开始\n")])
+    assert "[项目 README](../../README.md)" in (output.content_dir / paths[guide]).read_text()
 
 
 def test_strict_gates_and_page_volume_are_independent(tmp_path):

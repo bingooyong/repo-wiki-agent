@@ -584,11 +584,35 @@ def _dedupe_relative_path(relative_path: Path, used_paths: set[str], source_path
 _LINK_DESTINATION = re.compile(r"(\]\(<?|^ {0,3}\[[^\]\n]+\]:\s*<?)([^\s)<>]+)")
 
 
+def _repository_file(root: Path, path: str) -> Path | None:
+    try:
+        candidate = (root / path).resolve()
+        relative = candidate.relative_to(root)
+        return relative if candidate.is_file() else None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _cited_doc_dirs(markdown: str, root: Path) -> set[Path]:
+    from repo_wiki.evidence.citation_renderer import repository_citation_range
+    from repo_wiki.verifier.citation_fact_coverage import extract_citation_refs_with_lines
+
+    directories = set()
+    for ref in extract_citation_refs_with_lines(markdown):
+        location = repository_citation_range(ref.raw, root)
+        if location and location[0].lower().endswith(".md"):
+            document = _repository_file(root, location[0])
+            if document is not None:
+                directories.add(document.parent)
+    return directories
+
+
 def _relocate_page_links(
     markdown: str,
     source: str,
     paths: dict[str, Path],
     source_root: Path | None = None,
+    document_pages: dict[str, set[Path]] | None = None,
 ) -> str:
     """Relocate planned Wiki links and preserve or qualify every other link.
 
@@ -602,20 +626,24 @@ def _relocate_page_links(
 
     root = source_root.resolve() if source_root is not None else None
 
-    def source_file_uri(path: str, url_path: str, query: str, fragment: str) -> str | None:
-        if root is None:
+    cited_dirs: set[Path] | None = None
+
+    def linked_document(path: str) -> Path | None:
+        """Resolve a copied relative link only if both document and Wiki page are unique."""
+        nonlocal cited_dirs
+        if root is None or not document_pages or not path.lower().endswith(".md"):
             return None
-        candidates = [url_path, path]
-        for candidate in candidates:
-            candidate_path = (root / candidate).resolve()
-            try:
-                relative = candidate_path.relative_to(root)
-            except ValueError:
-                continue
-            if candidate_path.is_file():
-                target = f"file://{quote(relative.as_posix(), safe='/')}"
-                return urlunsplit(("", "", target, query, fragment))
-        return None
+        if cited_dirs is None:
+            cited_dirs = _cited_doc_dirs(markdown, root)
+        documents = {
+            doc
+            for directory in cited_dirs
+            if (doc := _repository_file(root, (directory / path).as_posix()))
+        }
+        if len(documents) != 1:
+            return None
+        destinations = document_pages.get(documents.pop().as_posix(), set())
+        return next(iter(destinations)) if len(destinations) == 1 else None
 
     def replace(match: re.Match[str]) -> str:
         target = match[2]
@@ -628,11 +656,16 @@ def _relocate_page_links(
         path = unquote(url.path)
         relative = posixpath.normpath(posixpath.join(posixpath.dirname(source), path))
         mapped = paths.get(relative) or paths.get(path)
-        if mapped is not None:
-            dest = posixpath.relpath(mapped, paths[source].parent)
-            return match[1] + urlunsplit(("", "", quote(dest), url.query, url.fragment))
-        source_uri = source_file_uri(relative, path, url.query, url.fragment)
-        return match[1] + source_uri if source_uri is not None else match.group()
+        if mapped is None and root is not None:
+            actual = _repository_file(root, path) or _repository_file(root, relative)
+            if actual is not None:
+                uri = f"file://{quote(actual.as_posix(), safe='/')}"
+                return match[1] + urlunsplit(("", "", uri, url.query, url.fragment))
+            mapped = linked_document(path)
+        if mapped is None:
+            return match.group()
+        dest = posixpath.relpath(mapped, paths[source].parent)
+        return match[1] + urlunsplit(("", "", quote(dest), url.query, url.fragment))
 
     lines = markdown.splitlines(keepends=True)
     in_manual_region = False
@@ -885,8 +918,13 @@ class ContentLayoutWriter:
 
         overview_source = None
         routes: list[dict[str, Any]] = []
+        document_pages: dict[str, set[Path]] = {}
         if plan is not None:
             by_id = {page.page_id: page for page in plan.pages if page.output_path in paths}
+            for page in by_id.values():
+                for document in page.source_requirements.files:
+                    if document.lower().endswith(".md"):
+                        document_pages.setdefault(document, set()).add(paths[page.output_path])
             overview = by_id.get("project-overview")
             overview_source = overview.output_path if overview else None
             for reading_path in plan.reading_paths:
@@ -912,7 +950,11 @@ class ContentLayoutWriter:
             output_file = self._content_dir / relative_path
             if self.profile.content_subdir:
                 markdown = _relocate_page_links(
-                    markdown, source_path, paths, source_root=self.source_root
+                    markdown,
+                    source_path,
+                    paths,
+                    source_root=self.source_root,
+                    document_pages=document_pages,
                 )
             if source_path == overview_source and routes:
                 lines = ["", "## 阅读路径", ""]

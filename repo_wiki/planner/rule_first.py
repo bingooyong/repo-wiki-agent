@@ -25,6 +25,13 @@ from repo_wiki.planner.schema import (
 )
 from repo_wiki.scanner.artifacts import is_product_source_path, is_product_wiki_module
 
+# Directory hints for the two repository-wide database pages. The evidence
+# binder can resolve embedded schema code when these directories are absent.
+DATABASE_PAGE_ROOTS = {
+    "database-architecture": ("db", "sql", "migrations"),
+    "database-migration-strategy": ("migration", "migrations", "sql"),
+}
+
 # Category ordering for navigation
 _CATEGORY_ORDER = {
     WikiTaxonomyCategory.PROJECT_OVERVIEW: 0,
@@ -727,7 +734,9 @@ class RuleFirstPlanner:
             title="数据库架构",
             category=WikiTaxonomyCategory.DATA_MODELS,
             parent="data-models-overview",
-            source_requirements=SourceRequirement(files=["db", "sql", "migrations"]),
+            source_requirements=SourceRequirement(
+                files=list(DATABASE_PAGE_ROOTS["database-architecture"])
+            ),
             sort_order=12,
             tags=["database", "schema"],
         )
@@ -738,7 +747,9 @@ class RuleFirstPlanner:
             title="数据迁移策略",
             category=WikiTaxonomyCategory.DATA_MODELS,
             parent="database-architecture",
-            source_requirements=SourceRequirement(files=["migration", "migrations", "sql"]),
+            source_requirements=SourceRequirement(
+                files=list(DATABASE_PAGE_ROOTS["database-migration-strategy"])
+            ),
             sort_order=13,
             tags=["database", "migration"],
         )

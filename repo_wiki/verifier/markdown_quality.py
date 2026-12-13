@@ -15,7 +15,7 @@ _NON_PROSE = re.compile(r"^(?:[#|!<>]|[-*+]\s|\d+[.)]\s|\[[^\]]+\]:)")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
-def outside_fences(content: str) -> Iterator[tuple[int, str]]:
+def outside_fences(content: str, *, require_closed: bool = False) -> Iterator[tuple[int, str]]:
     """Keep original line numbers, including after longer or unclosed fences."""
     fence = ""
     for number, line in enumerate(content.splitlines(keepends=True), 1):
@@ -27,6 +27,8 @@ def outside_fences(content: str) -> Iterator[tuple[int, str]]:
             fence = marker[1]
         else:
             yield number, line
+    if fence and require_closed:
+        raise ValueError("Unclosed Markdown code fence")
 
 
 def prose_counts(content: str) -> tuple[int, int]:
