@@ -432,3 +432,56 @@ def test_fallback_markdown_covers_truthful_category_sections(
     out = svc._fallback_markdown_for_failed_page(page, None)
     assert "Fallback" in out
     assert "## 详细组件分析" in out
+
+
+def test_enforce_page_contract_adds_api_truth_markers() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    page = SimpleNamespace(
+        title="API",
+        page_id="api",
+        output_path="api/API.md",
+        category=WikiTaxonomyCategory.API_REFERENCE,
+        diagram_requirements={"required": False},
+    )
+    out = svc._enforce_qoder_page_contract(
+        page, "API text", None, False, SimpleNamespace(models=[])
+    )
+    assert "## API 分组" in out
+    assert "API 证据状态" in out
+    assert "## 目录" in out
+
+
+def test_enforce_page_contract_adds_data_model_sections() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    page = SimpleNamespace(
+        title="Models",
+        page_id="models",
+        output_path="models.md",
+        category=WikiTaxonomyCategory.DATA_MODELS,
+        diagram_requirements={"required": False},
+    )
+    out = svc._enforce_qoder_page_contract(
+        page, "# Models\n\nBody", None, False, SimpleNamespace(models=[])
+    )
+    assert "## 核心实体族" in out
+    assert "## 服务模型聚合" in out
+    assert "## 数据库与迁移摘要" in out
+
+
+def test_provider_disabled_reason_distinguishes_call_budget() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    assert "real-provider attempts" in svc._provider_disabled_reason(2, 3, 3)
+    assert "consecutive failures" in svc._provider_disabled_reason(2, None, 1)
+
+
+def test_summarize_evidence_for_fallback_deduplicates_and_truncates() -> None:
+    svc = RepoWikiService(RepoWikiConfig.model_validate({"project": {"root": "."}}))
+    span = SimpleNamespace(
+        file_path="src/app.py", symbol="App", line_start=1, line_end=4, span_text="x " * 200
+    )
+    candidate = SimpleNamespace(span=span)
+    result = svc._summarize_evidence_for_fallback(
+        SimpleNamespace(candidates=[candidate, candidate])
+    )
+    assert result["files"] and len(result["files"]) == 1
+    assert result["snippets"][0]["summary"].endswith("...")
