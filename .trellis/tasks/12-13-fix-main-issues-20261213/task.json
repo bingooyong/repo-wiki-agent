@@ -15,12 +15,12 @@
   "branch": "trellis/fix-main-issues-20261213",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
-  "pr_url": null,
+  "commit": "fef4d9c",
+  "pr_url": "https://github.com/bingooyong/repo-wiki-agent/pull/138",
   "subtasks": [],
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "Live MiniMax generate blocked by HTTP 429 after routing fix; offline gates green.",
   "meta": {}
 }
