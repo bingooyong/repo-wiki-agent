@@ -55,7 +55,7 @@ Secrets: hints/messages name env vars and status codes only; never key values, n
 | Condition | Behavior |
 |-----------|----------|
 | openai provider + base path `/anthropic` | offline FAIL `LLM_ENDPOINT_MISMATCH`, hint names both fixes (base or provider) |
-| probe 401/403 | FAIL `LLM_AUTH_INVALID`, hint names `api_key_env` |
+| probe 401/403 | FAIL `LLM_AUTH_INVALID`, hint names `api_key_env` and describes the selected protocol path (`/anthropic` vs OpenAI-compatible) |
 | probe 404/405 with HTML body | FAIL `LLM_ENDPOINT_MISMATCH`, hint says console/host wrong |
 | probe 404/405 with JSON body | FAIL `LLM_ENDPOINT_MISMATCH`, hint says path/protocol wrong |
 | probe 429/5xx/network/timeout | FAIL `LLM_UNREACHABLE` |
@@ -140,3 +140,7 @@ One qoder-like run shares a budget across all concurrent pages and retries. The 
 ### Regression checks
 
 Counting queued pages inflates usage when the circuit opens and misses transport retries. Reserve at dispatch time inside the retry loop. Run `pytest tests/test_compose_circuit_break.py tests/test_llm_compose_retry.py` and assert exact provider calls under parallel retries and returned errors.
+
+### Protocol-specific authentication hint
+
+When `provider=minimax` and `base_url` selects the Anthropic-compatible `/anthropic` path, an auth failure names that endpoint and asks the operator to verify the key against its host, region, and protocol. It must not describe that request as an OpenAI-compatible request. Hints never include credential values.

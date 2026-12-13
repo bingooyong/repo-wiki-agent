@@ -27,6 +27,8 @@
     - 缺 `quality_summary` 的旧 manifest 视为 unknown：仅当存在 citation HARD code 时判 high，否则 medium（仍可发布，但绝不绕过既有门禁）；
       manifest 内存储的 high 一律拒绝，非 high 标签按计数重新推导，防止伪造 low 掩盖坏引用。
 
+13. [x] 来源标记在论点旁生成引用，重复标记保留引用但只展开一次源码片段；提示词要求标记跟在论点末尾，composer cache 版本升级以隔离旧格式结果。
+
 ## 验证命令
 
 ```bash

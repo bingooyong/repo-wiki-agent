@@ -10,3 +10,6 @@
 8. [x] 全量 pytest
 9. [ ] Flask 样例 live 重跑（控 token）+ verify
 10. [x] 提交、推送；开 PR（可选）；写 check 证据
+
+11. [x] 修复段末 `<!-- source:S<n> -->` 标记未被展开的问题，并按 composer 版本隔离旧输出缓存。
+12. [x] 让 MiniMax 401 诊断按 OpenAI-compatible 与 Anthropic-compatible 路径输出准确提示。
