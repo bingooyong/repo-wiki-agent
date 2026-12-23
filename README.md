@@ -1,23 +1,25 @@
 # repo-wiki
 
-**Local-first repository wiki generator** — 无需 `.qoder` 目录即可为任意工程生成结构化 Wiki 文档。
+**Local-first repository wiki generator** — generate structured Wiki documentation for any project without a `.qoder` directory.
+
+English | [简体中文](README.zh-CN.md)
 
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://github.com/bingooyong/repo-wiki-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/bingooyong/repo-wiki-agent/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/bingooyong/repo-wiki-agent/branch/main/graph/badge.svg)](https://codecov.io/gh/bingooyong/repo-wiki-agent)
 
-## 核心能力
+## Core capabilities
 
-- **Qoder-like 输出** — 提供隔离生成、发布清单和可配置的严格质量门禁
-- **Local-first** — 无需外部数据库；SQLite+FTS 必有。Chroma 可选（`pip install 'repo-wiki[vector]'`），未安装时语义索引降级为本地 `vectors.json`
-- **隔离输出** — `--profile qoder-like` 输出到 `.repo-agent-eval/`，不污染目标仓库
-- **增量更新** — 基于 git diff 实现页面级失效和选择性重生成
-- **Strict Verify** — 13 项质量门禁（prose density、citations、Mermaid、stale commit 等）
+- **Qoder-like output** — provides isolated generation, a release manifest, and configurable strict quality gates
+- **Local-first** — no external database required; SQLite+FTS is always available. Chroma is optional (`pip install 'repo-wiki[vector]'`); when it is not installed, the semantic index falls back to a local `vectors.json`
+- **Isolated output** — `--profile qoder-like` writes to `.repo-agent-eval/` and does not pollute the target repository
+- **Incremental updates** — page-level invalidation and selective regeneration based on git diff
+- **Strict Verify** — 13 quality gates (prose density, citations, Mermaid, stale commit, etc.)
 
-## 快速开始
+## Quick start
 
-### 1. 安装 `repo-wiki` CLI
+### 1. Install the `repo-wiki` CLI
 
 ```bash
 git clone https://github.com/bingooyong/repo-wiki-agent.git
@@ -26,20 +28,20 @@ uv venv .venv && source .venv/bin/activate
 uv pip install -e .
 ```
 
-在新项目中确认命令可用：
+Confirm the command is available in a new project:
 
 ```bash
 cd /path/to/your-repo
 repo-wiki --help
 ```
 
-### 2. 在目标项目配置 LLM
+### 2. Configure the LLM in the target project
 
-推荐用 VS Code/Cursor 插件侧栏配置：活动栏 **Repo Wiki** → **Configure LLM Settings** / **Set LLM API Key** / **Test LLM Configuration**。Key 进入 VS Code SecretStorage，不写入 YAML 或普通 settings。真正调用 LLM 的仍是 Python CLI。
+We recommend configuring it from the VS Code/Cursor extension sidebar: activity bar **Repo Wiki** → **Configure LLM Settings** / **Set LLM API Key** / **Test LLM Configuration**. The key goes into VS Code SecretStorage and is not written to YAML or ordinary settings. The component that actually calls the LLM is still the Python CLI.
 
-YAML + 环境变量仍可用（CI、纯终端、或旧 VSIX）。从本仓重新 `vsce package` 后才有上述 UI。
+YAML + environment variables still work (CI, a terminal-only setup, or an older VSIX). The UI above is available only after you run `vsce package` again from this repository.
 
-在目标项目根目录创建 `repo-wiki.yaml`，只写非敏感配置：
+Create `repo-wiki.yaml` in the target project root, and put only non-sensitive configuration in it:
 
 ```yaml
 project:
@@ -53,17 +55,17 @@ llm:
   api_key_env: REPO_WIKI_LLM_API_KEY
 ```
 
-无 YAML 时默认 `provider=openai`、`model=gpt-4o-mini`。要用 Anthropic 请在 YAML 里显式写 `provider: anthropic`。
+Without a YAML file, the defaults are `provider=openai` and `model=gpt-4o-mini`. To use Anthropic, explicitly set `provider: anthropic` in the YAML.
 
-然后在当前 VS Code 集成终端或 shell 中设置真实 API Key：
+Then set the real API key in the current VS Code integrated terminal or shell:
 
 ```bash
 export REPO_WIKI_LLM_API_KEY="<your-api-key>"
 ```
 
-不要把真实 API Key 写入 `repo-wiki.yaml`、VS Code settings、命令字符串、日志、文档或已提交文件。插件里用 **Set LLM API Key** 写入 SecretStorage；终端场景用临时环境变量。shell profile 或未提交 `.env` 仅在你接受本机落盘风险时使用。
+Do not write a real API key into `repo-wiki.yaml`, VS Code settings, command strings, logs, documentation, or committed files. In the extension, use **Set LLM API Key** to store it in SecretStorage; for terminal use, use a temporary environment variable. Use a shell profile or an uncommitted `.env` only if you accept the risk of storing it on the local disk.
 
-也可以不写 YAML，直接使用环境变量：
+You can also skip the YAML and use environment variables directly:
 
 ```bash
 export LLM_PROVIDER="openai"
@@ -73,68 +75,68 @@ export LLM_API_KEY_ENV="REPO_WIKI_LLM_API_KEY"
 export REPO_WIKI_LLM_API_KEY="<your-api-key>"
 ```
 
-### 3. 诊断、生成、验证、发布
+### 3. Diagnose, generate, verify, and publish
 
 ```bash
-# 检查 LLM 配置。FAIL 时会返回非零码，但仍会输出 JSON 诊断。
+# Check the LLM configuration. On FAIL it returns a non-zero exit code, but still prints the JSON diagnostics.
 repo-wiki config --ci
 
-# 初始化与索引
+# Initialize and index
 repo-wiki init
 repo-wiki index
 
-# 生成 Wiki（qoder-like 模式，隔离输出）
+# Generate the Wiki (qoder-like mode, isolated output)
 repo-wiki generate --profile qoder-like --output .repo-agent-eval
 
-# 验证质量
+# Verify quality
 repo-wiki verify --profile qoder-like --ci --output .repo-agent-eval
 
-# 发布 READY release，供 VS Code/Cursor 插件读取
+# Publish a READY release for the VS Code/Cursor extension to read
 repo-wiki release-publish --output .repo-agent-eval
 ```
 
-VS Code / Cursor 插件从以下已发布的 manifest 打开长文导航：
+The VS Code / Cursor extension opens long-form navigation from the following published manifest:
 
 ```text
 .repo-agent-eval/repowiki/zh/manifest.json
 ```
 
-`generate` 创建 **run**，保存本次生成的过程产物。**strict verify** 判定这个候选是否通过质量门禁。`release-publish` 把通过发布门禁的候选发布为稳定的 **READY release**。侧栏可读取候选 manifest 和 strict 报告提示下一步，浏览内容来自已发布的 release。
+`generate` creates a **run**, which stores the intermediate artifacts of this generation. **strict verify** decides whether this candidate passes the quality gates. `release-publish` publishes a candidate that passes the release gates as a stable **READY release**. The sidebar can read the candidate manifest and the strict report to suggest the next step; the content it browses comes from the published release.
 
-这里的 `run` 是生成过程产物，`strict verify` 判定候选质量，`release` 是 READY
-稳定发布面；插件只读取 `.repo-agent-eval/repowiki/zh/manifest.json` 及其发布内容，不会
-回退扫描 run 目录或 `docs/`。
+Here, a `run` is the intermediate output of generation, `strict verify` judges candidate quality, and a `release` is the stable READY
+publication surface; the extension only reads `.repo-agent-eval/repowiki/zh/manifest.json` and its published content, and does not
+fall back to scanning run directories or `docs/`.
 
-## Codex 插件
+## Codex plugin
 
-仓库包含 skills-only 的 `repo-wiki` Codex 插件。它复用当前 Python 环境中的
-`repo_wiki.main`，要求同一解释器中安装 `repo-wiki >= 0.1.0`，不会自行安装依赖、修改
-shell profile，或保存 API Key。v1 不包含 MCP server；只有需要无 shell 主机、typed tools
-或进度 UI 时才考虑增加 MCP。
+The repository includes a skills-only `repo-wiki` Codex plugin. It reuses `repo_wiki.main` from the current Python environment and
+requires `repo-wiki >= 0.1.0` to be installed in the same interpreter; it does not install dependencies, modify the
+shell profile, or store API keys. v1 does not include an MCP server; consider adding MCP only if you need a host without a shell, typed tools,
+or a progress UI.
 
-完成上面的 CLI 安装后，在仓库根目录将本地 marketplace 加入 Codex。命令输出会显示
-marketplace 名称；在第二条命令中使用该名称：
+After completing the CLI installation above, add the local marketplace to Codex from the repository root. The command output shows the
+marketplace name; use that name in the second command:
 
 ```bash
 codex plugin marketplace add <repo-root>
 codex plugin add repo-wiki@<marketplace-name>
 ```
 
-在新的 Codex conversation 中使用 `repo-wiki`、`repo-wiki-generate`、
-`repo-wiki-maintain` 或 `repo-wiki-verify` skill。生成或改进 run 只会止步于验证成功的
-candidate；只有提供完整 G005 质量证据、通过 inspect，并明确确认同一 run ID 后，才会
-替换本地 READY release。
+In a new Codex conversation, use the `repo-wiki`, `repo-wiki-generate`,
+`repo-wiki-maintain`, or `repo-wiki-verify` skill. Generating or improving a run only goes as far as a candidate that has passed
+verification; the local READY release is replaced only after complete G005 quality evidence is provided, inspect passes,
+and the same run ID is explicitly confirmed.
 
-示例请求：
+Example requests:
 
 ```text
-使用 repo-wiki 检查当前仓库，并告诉我下一步应该初始化、生成还是验证。
-使用 repo-wiki-generate 为当前仓库生成 run ID 为 review-2026-08-13 的验证候选。
-使用 repo-wiki-verify 验证 run review-2026-08-13，不要发布。
+Use repo-wiki to inspect the current repository and tell me whether I should initialize, generate, or verify next.
+Use repo-wiki-generate to generate a verification candidate with run ID review-2026-08-13 for the current repository.
+Use repo-wiki-verify to verify run review-2026-08-13; do not publish.
 ```
 
-开发插件更新时，先更新 cachebuster，再升级或重新安装 marketplace/plugin，刷新 Codex，
-并在新的 conversation 中完成 smoke test：
+When developing plugin updates, first update the cachebuster, then upgrade or reinstall the marketplace/plugin, refresh Codex,
+and complete a smoke test in a new conversation:
 
 ```bash
 python ~/.codex/skills/.system/plugin-creator/scripts/update_plugin_cachebuster.py \
@@ -143,41 +145,40 @@ codex plugin marketplace add <repo-root>
 codex plugin add repo-wiki@<marketplace-name>
 ```
 
-本地发布前运行官方 package validator，并在可用时运行隔离 Codex smoke test。没有本地
-Codex binary 时，smoke test 会明确跳过；该安装检查仍是人工验证缺口。
+Before a local release, run the official package validator and, when available, the isolated Codex smoke test. If there is no local
+Codex binary, the smoke test is explicitly skipped; that installation check remains a manual verification gap.
 
 ```bash
 python ~/.codex/skills/.system/plugin-creator/scripts/validate_plugin.py plugins/repo-wiki
 python scripts/smoke_codex_plugin.py
 ```
 
-移除插件不会删除已生成的 Wiki 或 READY release：
+Removing the plugin does not delete a generated Wiki or a READY release:
 
 ```bash
 codex plugin remove repo-wiki@<marketplace-name>
 codex plugin marketplace remove repo-wiki-local
 ```
 
-第二条命令是可选的；保留 marketplace 可供后续重装。READY replacement 的回滚仍由现有
-atomic publisher 的 backup/restore 行为负责。
+The second command is optional; keeping the marketplace allows a later reinstall. Rollback of a READY replacement is still handled by the
+backup/restore behavior of the existing atomic publisher.
 
-## CLI 命令
+## CLI commands
 
-| 命令 | 说明 |
+| Command | Description |
 |------|------|
-| `repo-wiki init` | 初始化仓库索引 |
-| `repo-wiki index` | 构建搜索索引 |
-| `repo-wiki generate [--profile qoder-like]` | 生成 Wiki 文档 |
-| `repo-wiki update` | 增量更新（基于 git diff） |
-| `repo-wiki verify --ci --profile qoder-like` | 质量验证 |
-| `repo-wiki release-publish --output .repo-agent-eval` | 发布 READY release，供插件读取 |
-| `repo-wiki config --ci` | LLM 配置诊断 |
-| `repo-wiki search "<query>"` | 语义搜索 |
-| `repo-wiki graph` | 模块依赖图 |
-| `repo-wiki cost-estimate` | LLM 成本估算 |
+| `repo-wiki init` | Initialize the repository index |
+| `repo-wiki index` | Build the search index |
+| `repo-wiki generate [--profile qoder-like]` | Generate Wiki documentation |
+| `repo-wiki update` | Incremental update (based on git diff) |
+| `repo-wiki verify --ci --profile qoder-like` | Quality verification |
+| `repo-wiki release-publish --output .repo-agent-eval` | Publish a READY release for the extension to read |
+| `repo-wiki config --ci` | LLM configuration diagnostics |
+| `repo-wiki search "<query>"` | Semantic search |
+| `repo-wiki graph` | Module dependency graph |
+| `repo-wiki cost-estimate` | LLM cost estimate |
 
-## 架构
-
+## Architecture
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                        CLI Layer                            │
@@ -200,34 +201,34 @@ atomic publisher 的 backup/restore 行为负责。
 └─────────────────────────────────────────────────────────────┘
 ```
 
-## 输出模式
+## Output modes
 
-| 模式 | 输出位置 | 特点 |
+| Mode | Output location | Characteristics |
 |------|----------|------|
-| **qoder-like run** | `.repo-agent-eval/runs/<run>/repowiki/zh/**` | 隔离运行产物，不碰目标工程 |
-| **qoder-like release** | `.repo-agent-eval/repowiki/zh/{manifest.json,content,meta}` | READY 稳定发布面，VS Code/Cursor 插件默认读取 |
-| **standard** | `docs/`, `.repo-wiki/` | 直接写入目标工程 |
+| **qoder-like run** | `.repo-agent-eval/runs/<run>/repowiki/zh/**` | Isolated run artifacts; does not touch the target project |
+| **qoder-like release** | `.repo-agent-eval/repowiki/zh/{manifest.json,content,meta}` | Stable READY publication surface; read by the VS Code/Cursor extension by default |
+| **standard** | `docs/`, `.repo-wiki/` | Written directly into the target project |
 
-## VS Code / Cursor 插件
+## VS Code / Cursor extension
 
-插件目录：`extensions/repo-wiki-browser`。
+Extension directory: `extensions/repo-wiki-browser`.
 
-当前插件能力：
+Current extension capabilities:
 
-- 无法浏览时，侧栏区分尚未生成、尚未通过验证、已验证未发布、release 非 READY、READY 导航为空或页面不可读，并提供生成、验证或发布按钮。
-- 打开 READY 导航中的长文，查看逐页的新鲜度、验证、引用和生成信息。点击源码引用可定位到文件行号。发布物声明知识卡索引时，「浏览知识卡」可打开卡片预览。
-- 触发 `Repo Wiki: Update Wiki`，向集成终端发送 `repoWikiBrowser.generateCommand`，并按 source 策略注入非空 `LLM_*`；
-- 可视化配置 provider / model / base URL / `api_key_env`（Configure LLM Settings）；
-- 用 SecretStorage 保存/清除 API Key（Set / Clear LLM API Key）；
-- 运行 `Repo Wiki: Test LLM Configuration`（`repo-wiki config --ci`，输出脱敏）；
-- 展示 `repo-wiki.yaml` / `.repo-wiki.yaml` 中的 LLM 摘要。
+- When browsing is unavailable, the sidebar distinguishes not yet generated, not yet verified, verified but not published, release not READY, READY navigation empty, or page unreadable, and offers generate, verify, or publish buttons.
+- Open long-form pages from the READY navigation and view per-page freshness, verification, citation, and generation information. Clicking a source citation jumps to the file and line number. When the published output declares a knowledge-card index, "Browse knowledge cards" can open a card preview.
+- Trigger `Repo Wiki: Update Wiki`, which sends `repoWikiBrowser.generateCommand` to the integrated terminal and injects non-empty `LLM_*` according to the source policy;
+- Visually configure provider / model / base URL / `api_key_env` (Configure LLM Settings);
+- Save/clear the API key with SecretStorage (Set / Clear LLM API Key);
+- Run `Repo Wiki: Test LLM Configuration` (`repo-wiki config --ci`, output is redacted);
+- Show the LLM summary from `repo-wiki.yaml` / `.repo-wiki.yaml`.
 
-当前插件限制：
+Current extension limitations:
 
-- 扩展不内嵌 Python，也不直接调用 LLM；
-- 旧 VSIX 可能没有 LLM UI，需从本仓按下面步骤重新打包。
+- The extension does not bundle Python and does not call the LLM directly;
+- Older VSIX packages may not have the LLM UI; you need to repackage from this repository following the steps below.
 
-重新打包插件：
+Repackage the extension:
 
 ```bash
 cd extensions/repo-wiki-browser
@@ -237,47 +238,47 @@ npx @vscode/vsce package --out repo-wiki-browser-0.1.0.vsix
 code --install-extension repo-wiki-browser-0.1.0.vsix --force
 ```
 
-## Strict Verify 门禁（qoder-like）
+## Strict Verify gates (qoder-like)
 
-| 检查项 | 说明 | 门禁 |
+| Check | Description | Gate |
 |--------|------|------|
-| `qoder-page-dumps` | 无列表过重页面 | HARD |
-| `qoder-prose-density` | prose 密度 >= 30% | HARD |
-| `qoder-stale-commit` | git commit 最新 | HARD |
-| `qoder-content-empty` | 内容非空 | HARD |
-| `qoder-toc` | 有目录 | SOFT |
-| `qoder-citations` | 有引用 | SOFT |
-| `qoder-mermaid` | 有图表 | SOFT |
-| `qoder-api-aggregation` | API 聚合质量 | HARD |
-| `qoder-dm-aggregation` | Data model 聚合质量 | HARD |
-| `qoder-citation-relevance` | 引用相关性 | HARD |
-| `qoder-dirty-worktree` | 工作树干净 | HARD |
+| `qoder-page-dumps` | No list-heavy pages | HARD |
+| `qoder-prose-density` | prose density >= 30% | HARD |
+| `qoder-stale-commit` | git commit is up to date | HARD |
+| `qoder-content-empty` | content is not empty | HARD |
+| `qoder-toc` | has a table of contents | SOFT |
+| `qoder-citations` | has citations | SOFT |
+| `qoder-mermaid` | has diagrams | SOFT |
+| `qoder-api-aggregation` | API aggregation quality | HARD |
+| `qoder-dm-aggregation` | Data model aggregation quality | HARD |
+| `qoder-citation-relevance` | citation relevance | HARD |
+| `qoder-dirty-worktree` | worktree is clean | HARD |
 
-## 文档
+## Documentation
 
-- [新项目 / VS Code 插件人工 LLM 配置指南](./docs/operations/vscode-extension-manual-llm-configuration.md)
-- [LLM 终端用户配置指南](./docs/configuration.md)
-- [VS Code LLM 配置能力规格](./docs/specs/vscode-llm-configuration-spec.md)
-- [VS Code LLM 配置实施计划](./docs/plans/vscode-llm-configuration-implementation-plan.md)
-- [展示层与 Wiki 生成层优化路线图](./docs/plans/display-and-wiki-generation-optimization-roadmap.md)
-- [项目交付文档包](./docs/delivery/index.md) — 完整的 14+4 份交付文档
-- [用户手册](./docs/delivery/user-manual.md) — CLI 详细用法
-- [部署指南](./docs/delivery/deployment-guide.md) — 安装和 CI/CD 集成
-- [配置指南](./docs/delivery/configuration-guide.md) — YAML 配置详解
+- [Manual LLM configuration guide for new projects / the VS Code extension](./docs/operations/vscode-extension-manual-llm-configuration.md)
+- [LLM end-user configuration guide](./docs/configuration.md)
+- [VS Code LLM configuration capability spec](./docs/specs/vscode-llm-configuration-spec.md)
+- [VS Code LLM configuration implementation plan](./docs/plans/vscode-llm-configuration-implementation-plan.md)
+- [Display layer and Wiki generation layer optimization roadmap](./docs/plans/display-and-wiki-generation-optimization-roadmap.md)
+- [Project delivery documentation package](./docs/delivery/index.md) — the complete set of 14+4 delivery documents
+- [User manual](./docs/delivery/user-manual.md) — detailed CLI usage
+- [Deployment guide](./docs/delivery/deployment-guide.md) — installation and CI/CD integration
+- [Configuration guide](./docs/delivery/configuration-guide.md) — YAML configuration in detail
 
-## 项目状态
+## Project status
 
-| 指标 | 状态 |
+| Metric | Status |
 |------|------|
-| Strict Verify | 可通过 `repo-wiki verify --profile qoder-like --ci` 复现 |
-| Release Gate | 仅发布通过当前门禁的 READY 产物 |
-| Tests | 以公开 CI 结果为准 |
+| Strict Verify | Can be reproduced with `repo-wiki verify --profile qoder-like --ci` |
+| Release Gate | Publishes only READY artifacts that pass the current gates |
+| Tests | Refer to the public CI results |
 
-## 技术栈
+## Tech stack
 
 - **Python 3.11+** with `uv` package manager
-- **SQLite/FTS5** — 本地状态和全文检索
-- **ChromaDB** — 可选语义向量存储（`repo-wiki[vector]`）；未安装时 JSON fallback
+- **SQLite/FTS5** — local state and full-text search
+- **ChromaDB** — optional semantic vector store (`repo-wiki[vector]`); JSON fallback when not installed
 - **LLM** — OpenAI-compatible / Minimax
 - **VS Code/Cursor Extension** — TypeScript sidebar for browsing READY Wiki releases
 
